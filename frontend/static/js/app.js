@@ -110,6 +110,12 @@ document.querySelectorAll('.nav-item').forEach(btn => {
             hideAnalysisStatus();
         }
 
+        // AI 탭 진입 시 상품 목록 자동 갱신
+        if (btn.dataset.tab === 'ai') {
+            loadProductList();
+            setTimeout(loadApiKeysStatus, 100);
+        }
+
         if (btn.dataset.tab === 'history') {
             loadHistory();
         }
@@ -1279,12 +1285,7 @@ async function stopCrawl() {
     }
 }
 
-// Refresh product list when switching to AI tab and load API keys
-document.querySelector('button[data-tab="ai"]').addEventListener('click', () => {
-    loadProductList();
-    // Force reload API keys status to get latest from .env
-    setTimeout(loadApiKeysStatus, 100); // Small delay to ensure UI is ready
-});
+// AI 탭 자동 리프레시는 nav-item 핸들러에 통합됨 (위 코드 참조)
 
 // Load API keys and prompts on page load
 document.addEventListener('DOMContentLoaded', () => {

@@ -129,7 +129,7 @@ async def get_api_keys_status():
     Get API keys status (masked if exists, empty if not)
     """
     openai_key = config_manager.get_api_key('gpt-4o-mini')
-    google_key = config_manager.get_api_key('gemini-2.5-flash')
+    google_key = config_manager.get_api_key('gemini-3-flash-preview')
     
     def mask_key(key: str) -> str:
         if not key or len(key) < 8:
@@ -493,7 +493,7 @@ async def get_history_detail(folder_name: str):
 # AI Analysis Endpoints
 @router.post("/analyze/reviews")
 async def analyze_reviews(request: AnalysisRequest):
-    model = request.model or 'gemini-2.5-flash'
+    model = request.model or 'gemini-3-flash-preview'
     
     data_dir = get_user_data_path("data")
     folder_path = os.path.join(data_dir, request.product_folder)
@@ -576,7 +576,7 @@ async def analyze_images(request: AnalysisRequest):
     # Save prompt
     save_last_prompt("image", request.prompt)
 
-    model = request.model or 'gemini-2.5-flash'
+    model = request.model or 'gemini-3-flash-preview'
     
     data_dir = get_user_data_path("data")
     folder_path = os.path.join(data_dir, request.product_folder)

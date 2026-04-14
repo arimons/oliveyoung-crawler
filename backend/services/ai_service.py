@@ -53,28 +53,44 @@ class AIAnalysisService:
         if not api_key:
             raise ValueError("Gemini API Key not found.")
         
-        import google.generativeai as genai
-        genai.configure(api_key=api_key)
+        import google.genai as genai
+        from google.genai import types
+        
+        client = genai.Client(api_key=api_key)
 
         print(f"📤 Sending to Gemini:")
         print(f"   Model: {model}")
         print(f"   Prompt length: {len(prompt)} chars")
         print(f"   Review text length: {len(review_text)} chars")
         
-        # Create Gemini model instance
-        model_instance = genai.GenerativeModel(model)
-        
         # Prepare the full prompt
         full_prompt = f"You are a helpful assistant that analyzes product reviews.\n\n{prompt}\n\nReviews:\n{review_text}"
         
+        # Safety settings to allow cosmetic image/text analysis without safe search blocks
+        safety_settings = [
+            types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="BLOCK_NONE"),
+            types.SafetySetting(category="HARM_CATEGORY_HATE_SPEECH", threshold="BLOCK_NONE"),
+            types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="BLOCK_NONE"),
+            types.SafetySetting(category="HARM_CATEGORY_DANGEROUS_CONTENT", threshold="BLOCK_NONE"),
+        ]
+        
         # Generate response
-        response = model_instance.generate_content(full_prompt)
+        response = client.models.generate_content(
+            model=model,
+            contents=full_prompt,
+            config=types.GenerateContentConfig(
+                safety_settings=safety_settings
+            )
+        )
         
         print(f"📥 Gemini Response received:")
         print(f"   Model: {model}")
-        print(f"   Finish reason: {response.finish_reason if hasattr(response, 'finish_reason') else 'N/A'}")
         
-        result = response.text if response.text else None
+        try:
+            result = response.text if response.text else None
+        except Exception as e:
+            print(f"⚠️ Block error accessing text: {e}")
+            result = "AI analysis blocked due to safety filtering."
         
         if result:
             result = self._sanitize_response(result)
@@ -164,8 +180,10 @@ class AIAnalysisService:
         if not api_key:
             raise ValueError("Gemini API Key not found.")
         
-        import google.generativeai as genai
-        genai.configure(api_key=api_key)
+        import google.genai as genai
+        from google.genai import types
+        
+        client = genai.Client(api_key=api_key)
 
         from PIL import Image
         import io
@@ -174,9 +192,6 @@ class AIAnalysisService:
         print(f"   Model: {model}")
         print(f"   Prompt length: {len(prompt)} chars")
         print(f"   Image count: {len(image_paths[:5])}")
-        
-        # Create Gemini model instance
-        model_instance = genai.GenerativeModel(model)
         
         # Prepare content with images
         content = [prompt]
@@ -251,14 +266,31 @@ class AIAnalysisService:
         
         print(f"   ✅ Successfully processed {processed_count} images")
         
+        # Safety settings to allow cosmetic image/text analysis without safe search blocks
+        safety_settings = [
+            types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="BLOCK_NONE"),
+            types.SafetySetting(category="HARM_CATEGORY_HATE_SPEECH", threshold="BLOCK_NONE"),
+            types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="BLOCK_NONE"),
+            types.SafetySetting(category="HARM_CATEGORY_DANGEROUS_CONTENT", threshold="BLOCK_NONE"),
+        ]
+        
         # Generate response
-        response = model_instance.generate_content(content)
+        response = client.models.generate_content(
+            model=model,
+            contents=content,
+            config=types.GenerateContentConfig(
+                safety_settings=safety_settings
+            )
+        )
         
         print(f"📥 Gemini Response received:")
         print(f"   Model: {model}")
-        print(f"   Finish reason: {response.finish_reason if hasattr(response, 'finish_reason') else 'N/A'}")
         
-        result = response.text if response.text else None
+        try:
+            result = response.text if response.text else None
+        except Exception as e:
+            print(f"⚠️ Block error accessing text: {e}")
+            result = "AI analysis blocked due to safety filtering."
         
         if result:
             result = self._sanitize_response(result)

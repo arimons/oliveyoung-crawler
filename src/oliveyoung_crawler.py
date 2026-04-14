@@ -46,7 +46,7 @@ class OliveyoungIntegratedCrawler:
             self.log_callback(message)
 
     def start(self):
-        """크롤러 시작"""
+        """크롤러 시작 + 올리브영 자동 로그인"""
         self.base_crawler.start()
         self.detail_crawler = ProductDetailCrawler(
             self.base_crawler.driver, log_callback=self.log_callback
@@ -54,6 +54,19 @@ class OliveyoungIntegratedCrawler:
         self.review_crawler = ReviewCrawler(
             self.base_crawler.driver, log_callback=self.log_callback
         )
+
+        # .env에 OLIVEYOUNG_ID / OLIVEYOUNG_PW가 있으면 자동 로그인
+        try:
+            from dotenv import load_dotenv
+            load_dotenv()
+            oy_id = os.environ.get("OLIVEYOUNG_ID", "").strip()
+            oy_pw = os.environ.get("OLIVEYOUNG_PW", "").strip()
+            if oy_id and oy_pw:
+                self.base_crawler.login(oy_id, oy_pw)
+            else:
+                print("ℹ️  OLIVEYOUNG_ID/PW 미설정 — 비로그인 상태로 진행합니다.")
+        except Exception as e:
+            print(f"⚠️  자동 로그인 시도 중 오류: {e}")
 
     def stop(self):
         """크롤러 종료"""
@@ -237,24 +250,33 @@ class OliveyoungIntegratedCrawler:
             print(f"📝 리뷰 텍스트 수집 중... (종료일: {review_end_date})")
             review_file = os.path.join(save_folder, "reviews.txt")
 
-            # 리뷰 탭 클릭 시도 (#reviewInfo > a)
+            # 리뷰 탭 클릭
             if self.detail_crawler.click_review_tab():
                 print("✅ 리뷰 탭 활성화 완료")
 
-            # API 기반 리뷰 수집 (재시도 로직은 review_crawler에 내장)
-            # 실패 시 기존 스크롤 방식은 사용하지 않음 (사용자 요청)
             review_count = 0
+
+            # ── 1차: Selenium 페이지네이션 방식 ─────────────────────────
+            selenium_ok = False
             try:
-                review_count = self.review_crawler.crawl_reviews_via_api(
-                    output_path=review_file, 
-                    end_date=review_end_date,
-                    max_count=max_reviews
+                review_count = self.review_crawler.crawl_all_reviews(
+                    output_path=review_file,
+                    end_date=review_end_date
                 )
+                selenium_ok = (review_count > 0)
             except Exception as e:
-                print(f"❌ API 리뷰 수집 중 최종 오류 발생: {e}")
-                print(f"ℹ️  지금까지 수집된 리뷰는 파일에 저장되었을 수 있습니다.")
-                # review_crawler가 실패 전까지의 카운트를 반환하므로, 그 값을 유지합니다.
-                # product_info["수집된_리뷰_개수"]에 반영하기 위해 별도 처리는 불필요합니다.
+                print(f"⚠️  Selenium 페이지네이션 방식 실패: {e}")
+
+            # ── 2차 Fallback: 무한 스크롤 방식 ─────────────────────────
+            if not selenium_ok:
+                print("🔄 페이지네이션 실패 → 무한 스크롤 방식으로 전환합니다...")
+                try:
+                    review_count = self.review_crawler.crawl_reviews_infinite_scroll(
+                        output_path=review_file,
+                        end_date=review_end_date
+                    )
+                except Exception as e:
+                    print(f"❌ 모든 리뷰 수집 방식 실패: {e}")
 
             product_info["수집된_리뷰_개수"] = review_count
 

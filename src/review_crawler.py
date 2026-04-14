@@ -1,4 +1,4 @@
-﻿"""
+"""
 올리브영 리뷰 크롤러
 상품 리뷰를 모든 페이지에서 수집
 """
@@ -46,12 +46,12 @@ class ReviewCrawler:
 
             # 탭이 보이도록 스크롤
             self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", review_tab)
-            time.sleep(1)
+            time.sleep(0.3)
 
             # 클릭
             review_tab.click()
             print("✅ 리뷰 탭 클릭 완료")
-            time.sleep(2)  # 리뷰 로딩 대기
+            time.sleep(1)  # 리뷰 로딩 대기
 
             return True
 
@@ -331,12 +331,12 @@ class ReviewCrawler:
 
             # 버튼이 보이도록 스크롤
             self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", next_button)
-            time.sleep(0.5)
+            time.sleep(0.2)
 
             # 클릭
             next_button.click()
             print(f"✅ 다음 10페이지 버튼 클릭")
-            time.sleep(2)  # 페이지 로딩 대기
+            time.sleep(1)  # 페이지 로딩 대기
 
             return True
 
@@ -510,12 +510,12 @@ class ReviewCrawler:
 
             # 링크가 보이도록 스크롤
             self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", page_link)
-            time.sleep(0.5)
+            time.sleep(0.2)
 
             # 클릭
             page_link.click()
             print(f"✅ {page_number}페이지 클릭 완료")
-            time.sleep(2)  # 페이지 로딩 대기
+            time.sleep(1)  # 페이지 로딩 대기
 
             return True
 
@@ -966,257 +966,8 @@ class ReviewCrawler:
                 
         return total_count
 
-    def crawl_reviews_via_api(self, output_path: str, end_date: str = None) -> int:
-        """
-        API를 직접 호출하여 리뷰 수집 (Selenium 쿠키 사용)
-        - 429 에러 등 일시적인 오류에 대해 10회 재시도 로직 포함
-        - 실패 시 예외를 발생시켜 작업을 중단시킴
-        """
-        total_count = 0
-        
-        print("\n🚀 API 기반 리뷰 수집 시작 (Hybrid 방식)")
-        
-        try:
-            # 1. 상품 번호(goodsNo) 추출
-            current_url = self.driver.current_url
-            goods_no_match = re.search(r'goodsNo=([a-zA-Z0-9]+)', current_url)
-            if not goods_no_match:
-                raise Exception("URL에서 goodsNo를 찾을 수 없습니다. API 수집을 진행할 수 없습니다.")
-            goods_no = goods_no_match.group(1)
-            print(f"  🔍 감지된 상품 번호: {goods_no}")
-        except Exception as e:
-            print(f"❌ 상품 번호 추출 중 오류 발생: {e}")
-            raise e # 상위로 에러 전파
-            
-        # 2. 날짜 설정
-        end_date_obj = None
-        if end_date:
-            try:
-                end_date_obj = datetime.strptime(end_date, "%Y.%m.%d")
-                print(f"  📅 수집 종료 날짜: {end_date}")
-            except:
-                print(f"  ⚠️ 날짜 형식 오류, 전체 수집: {end_date}")
-        
-        # 3. 리뷰 파일 초기화
-        self.init_review_file(output_path)
-        
-        # 4. API 호출 루프
-        page_idx = 1
-        reached_end_date = False
-        
-        while not reached_end_date:
-            print(f"  📖 페이지 {page_idx} 처리 중 (Browser API)...")
-
-            # 65회 요청마다 20초 대기
-            if page_idx > 0 and page_idx % 65 == 0:
-                print("  ⏳ 65회 요청 도달, 서버 부하 감소를 위해 20초 대기합니다.")
-                time.sleep(20)
-            
-            js_script = """
-            const callback = arguments[arguments.length - 1];
-            const goodsNo = arguments[0];
-            const pageIdx = arguments[1];
-            
-            const params = new URLSearchParams({
-                'goodsNo': goodsNo,
-                'gdasSort': '02', // 최신순
-                'itemNo': 'all',
-                'pageIdx': pageIdx,
-                'pagingSize': '10',
-                'colData': '',
-                'keyword': '',
-                'type': ''
-            });
-
-            fetch('/store/goods/getGdasNewListJson.do', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-                body: params.toString()
-            })
-            .then(response => {
-                if (!response.ok) {
-                    // response.text()를 통해 body를 읽어야 에러 메시지 확인 가능
-                    return response.text().then(text => {
-                         return {success: false, status: response.status, error: text};
-                    });
-                }
-                return response.json().then(data => ({success: true, data: data}));
-            })
-            .then(result => callback(result))
-            .catch(err => callback({success: false, error: err.message, status: 'NetworkError'}));
-            """
     def log(self, message: str):
         """로그 출력 및 콜백 호출"""
         print(message)
         if self.log_callback:
             self.log_callback(message)
-
-    def crawl_reviews_via_api(self, output_path: str, end_date: str = None, max_count: int = 300) -> int:
-        """
-        API를 직접 호출하여 리뷰 수집 (Selenium 쿠키 사용)
-        - max_count: 최대 수집할 리뷰 개수 (기본 300개)
-        """
-        total_count = 0
-        
-        self.log(f"\n🚀 API 기반 리뷰 수집 시작 (목표: {max_count}개)")
-        
-        try:
-            # 1. 상품 번호(goodsNo) 추출
-            current_url = self.driver.current_url
-            goods_no_match = re.search(r'goodsNo=([a-zA-Z0-9]+)', current_url)
-            if not goods_no_match:
-                raise Exception("URL에서 goodsNo를 찾을 수 없습니다.")
-            goods_no = goods_no_match.group(1)
-            self.log(f"  🔍 상품 번호: {goods_no}")
-        except Exception as e:
-            self.log(f"❌ 상품 번호 추출 오류: {e}")
-            raise e
-            
-        # 2. 날짜 설정 (필요시 백업용으로 유지하지만 파일 저장시엔 제외)
-        end_date_obj = None
-        if end_date:
-            try:
-                end_date_obj = datetime.strptime(end_date, "%Y.%m.%d")
-            except: pass
-
-        # 기존 수집 정보 확인
-        existing_count, start_page = self.get_existing_info(output_path)
-        
-        if existing_count > 0:
-            # 프론트엔드 식별용 태그 추가
-            self.log(f"CONTINUE_CRAWL_PROMPT: 기존에 {existing_count}개의 리뷰가 수집되어 있습니다. 이어서 수집을 진행합니다.")
-            total_count = existing_count
-            page_idx = start_page
-        else:
-            self.init_review_file(output_path)
-            total_count = 0
-            page_idx = 1
-        
-        # 목표 개수는 '기존 개수 + 이번 요청 개수'로 설정하여 추가 수집을 수행
-        target_limit = existing_count + max_count
-        reached_end = False
-        session_pages = 0 # 이번 세션에서 처리한 페이지 수
-        
-        while not reached_end:
-            session_pages += 1
-            # --- 429 에러 방지 레이트 리미팅 조정 ---
-            # 이번 세션에서 50페이지(약 500개) 이상 수집 시 안전 모드 가동
-            if session_pages > 50:
-                # 안전 모드: 총 대기 3~5초 수준
-                base_wait = 1.0
-                random_wait = random.uniform(1.0, 3.0)
-                wait_time = base_wait + random_wait
-                self.log(f"  ⏳ [안전 모드] {wait_time:.1f}초 대기 중...")
-                time.sleep(wait_time)
-                
-                # 절대 페이지 수 기준으로 100페이지마다 휴식 (서버 차단 방지)
-                if page_idx % 100 == 0:
-                    self.log("  💤 [심층 안전 모드] 20초 긴 휴식 중...")
-                    time.sleep(20)
-            elif page_idx > 1:
-                # 일반 대기: 0.3~1.0초
-                time.sleep(0.3 + random.uniform(0.1, 0.7))
-
-            print(f"  📖 페이지 {page_idx} 처리 중...")
-            
-            js_script = """
-            const callback = arguments[arguments.length - 1];
-            const goodsNo = arguments[0];
-            const pageIdx = arguments[1];
-            
-            const params = new URLSearchParams({
-                'goodsNo': goodsNo,
-                'gdasSort': '02',
-                'itemNo': 'all',
-                'pageIdx': pageIdx,
-                'pagingSize': '10',
-                'colData': '', 'keyword': '', 'type': ''
-            });
-
-            fetch('/store/goods/getGdasNewListJson.do', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-                body: params.toString()
-            })
-            .then(res => {
-                if (!res.ok) throw new Error('HTTP Status ' + res.status);
-                return res.json();
-            })
-            .then(data => callback({success: true, data: data}))
-            .catch(err => callback({success: false, error: err.message}));
-            """
-            
-            result = None
-            try:
-                result = self.driver.execute_async_script(js_script, goods_no, page_idx)
-            except Exception as e:
-                print(f"  ⚠️ JS 실행 오류: {e}")
-                break
-
-            if not result or not result.get('success'):
-                error_msg = result.get('error', 'Unknown Error')
-                print(f"  ❌ API 요청 실패: {error_msg}")
-                if "429" in error_msg:
-                    print("  🚨 429 Too Many Requests 감지! 60초 대기 후 종료합니다.")
-                    time.sleep(60)
-                break
-
-            # 데이터 추출
-            raw_data = result.get('data', {})
-            data_body = raw_data if 'gdasList' in raw_data else raw_data.get('data', {})
-            
-            review_list = data_body.get('gdasList', [])
-            if not review_list and isinstance(data_body, dict):
-                for key in ['gdasNewList', 'gdasPagingList']:
-                    if key in data_body:
-                        review_list = data_body[key].get('gdasList', [])
-                        break
-
-            if not review_list:
-                print("  ✅ 모든 리뷰를 수집했습니다.")
-                break
-            
-            processed_reviews = []
-            for review in review_list:
-                content = (review.get('gdasCont') or review.get('revwCont') or 
-                          review.get('cont') or "내용 없음").strip()
-                content = re.sub('<[^>]*>', '', html.unescape(content))
-                
-                date = (review.get('registDt') or review.get('gdasRegistDt') or 
-                        review.get('dispRegDt') or review.get('regDt') or "")
-                
-                # 날짜 정보는 가져오되 파일 저장 로직에서 걸러짐
-                processed_reviews.append({"text": content, "date": date})
-                
-                # 날짜 조건 체크 (백업 기능으로 유지)
-                if end_date_obj and date:
-                    try:
-                        clean_date = date.replace('-', '.')
-                        if datetime.strptime(clean_date[:10], "%Y.%m.%d") < end_date_obj:
-                            reached_end = True
-                            print(f"  🛑 종료 날짜 도달 ({date})")
-                            break
-                    except: pass
-                
-                # 개수 조건 체크
-                if total_count + len(processed_reviews) >= target_limit:
-                    reached_end = True
-                    print(f"  🛑 최대 수집 개수 도달 ({target_limit}개)")
-                    break
-            
-            if processed_reviews:
-                self.append_reviews_to_file(processed_reviews, output_path, total_count + 1)
-                total_count += len(processed_reviews)
-                print(f"    ✅ 수집 중: {total_count}/{target_limit}")
-            
-            if reached_end: break
-            page_idx += 1
-
-        self.update_review_count(output_path, total_count, end_date)
-        return total_count

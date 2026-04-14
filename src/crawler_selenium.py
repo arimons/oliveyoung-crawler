@@ -45,120 +45,87 @@ class OliveyoungCrawler:
             os.makedirs(self.temp_user_data)
         print(f"🔧 User Data 디렉토리: {self.temp_user_data} (PID: {process_id})")
 
-        # Chrome 옵션 설정
-        options = webdriver.ChromeOptions()
-
-        # [성능 최적화] 페이지 로드 전략: eager (이미지/CSS 로딩 완료를 기다리지 않음)
-        options.page_load_strategy = 'eager'
-
-        # 기본 설정
-        options.add_argument('--no-sandbox')
-        options.add_argument('--disable-dev-shm-usage')
-        options.add_argument('--disable-gpu')
-        
-        # 봇 감지 회피 설정
-        options.add_argument('--disable-blink-features=AutomationControlled')
-        options.add_experimental_option("excludeSwitches", ["enable-automation"])
-        options.add_experimental_option('useAutomationExtension', False)
-
-        # 영구 프로필 사용
-        options.add_argument(f'--user-data-dir={self.temp_user_data}')
-
-        if self.headless:
-            options.add_argument('--headless=new')
-        else:
-            options.add_argument('--window-position=1850,1000')
-        
-        options.add_argument('--window-size=1920,1080')
-        options.add_argument('user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
-
-        # 드라이버 설정 및 시작
+        # ── Undetected ChromeDriver로 Cloudflare 봇 감지 우회 ──────────────
+        # UC는 ChromeDriver 바이너리 자체를 패치하여 자동화 지문 제거
         try:
+            import undetected_chromedriver as uc
             import time as perf_time
             total_start = perf_time.time()
-            
-            print("⏳ [1/4] 드라이버 경로 확인 중...")
-            step_start = perf_time.time()
-            from webdriver_manager.chrome import ChromeDriverManager
-            
-            # 1. 기존에 다운로드된 드라이버가 있는지 먼저 확인 (20초 지연 방지)
-            print("⏳ [1/4] 드라이버 캐시 확인 중...")
-            step_start = perf_time.time()
-            
-            driver_path = ""
-            # WDM 기본 캐시 경로 추정 (사용자 홈 디렉토리 기준)
-            wdm_cache = os.path.join(os.path.expanduser("~"), ".wdm", "drivers", "chromedriver", "win64")
-            
-            if os.path.exists(wdm_cache):
-                # 가장 최신 버전 폴더 찾기
-                try:
-                    versions = [d for d in os.listdir(wdm_cache) if os.path.isdir(os.path.join(wdm_cache, d))]
-                    if versions:
-                        latest_version = sorted(versions, reverse=True)[0] # 단순 문자열 정렬이지만 대략 맞음
-                        potential_path = os.path.join(wdm_cache, latest_version, "chromedriver-win32", "chromedriver.exe")
-                        if os.path.exists(potential_path):
-                            driver_path = potential_path
-                            print(f"✅ 캐시된 드라이버 발견: {driver_path}")
-                except Exception as e:
-                    print(f"⚠️ 캐시 검색 중 오류: {e}")
 
-            # 캐시가 없거나 못 찾았을 때만 install() 호출
-            if not driver_path:
-                print("⚠️ 캐시된 드라이버가 없어 다운로드를 시도합니다 (시간이 걸릴 수 있음)...")
-                try:
-                    driver_path = ChromeDriverManager().install()
-                except Exception as e:
-                    print(f"⚠️ WebDriver Manager 설치 실패: {e}")
-                    driver_path = ""
-            
-            print(f"   └─ 소요 시간: {perf_time.time() - step_start:.2f}초")
+            print("⏳ [1/2] Undetected ChromeDriver 초기화 중...")
 
-            # 2. 경로 유효성 검사 및 대체 경로 탐색
-            print("⏳ [2/4] 실행 파일 검증 중...")
-            step_start = perf_time.time()
-            valid_driver_path = None
-            
-            # (1) 설치된 경로 확인
-            if driver_path and os.path.exists(driver_path) and driver_path.endswith('.exe'):
-                valid_driver_path = driver_path
-            
-            # (2) 같은 폴더 내 chromedriver.exe 확인 (WinError 193 대응)
-            if not valid_driver_path and driver_path:
-                driver_dir = os.path.dirname(driver_path)
-                potential_exe = os.path.join(driver_dir, "chromedriver.exe")
-                if os.path.exists(potential_exe):
-                    valid_driver_path = potential_exe
-                    print(f"✅ 대체 경로 사용: {valid_driver_path}")
+            uc_options = uc.ChromeOptions()
 
-            # (3) 프로젝트 폴더 내 chromedriver.exe 확인
-            if not valid_driver_path:
-                local_driver = os.path.join(os.getcwd(), "chromedriver.exe")
-                if os.path.exists(local_driver):
-                    valid_driver_path = local_driver
-                    print(f"✅ 로컬 드라이버 사용: {valid_driver_path}")
-            print(f"   └─ 소요 시간: {perf_time.time() - step_start:.2f}초")
+            # 기본 안정성 옵션
+            uc_options.add_argument('--no-sandbox')
+            uc_options.add_argument('--disable-dev-shm-usage')
+            uc_options.add_argument('--disable-gpu')
+            uc_options.add_argument('--window-size=1920,1080')
 
-            # 서비스 생성
-            print("⏳ [3/4] 서비스 생성 중...")
-            step_start = perf_time.time()
-            if valid_driver_path:
-                service = Service(valid_driver_path)
-                print(f"   └─ 소요 시간: {perf_time.time() - step_start:.2f}초")
-                
-                print("⏳ [4/4] 브라우저 실행 중 (가장 오래 걸림)...")
-                step_start = perf_time.time()
-                self.driver = webdriver.Chrome(service=service, options=options)
+            # 영구 프로필 사용 (로그인 세션 유지)
+            uc_options.add_argument(f'--user-data-dir={self.temp_user_data}')
+
+            if self.headless:
+                # UC는 headless=True 인자로 처리 (--headless 직접 추가 금지)
+                headless_flag = True
             else:
-                # 경로를 찾지 못한 경우, PATH에 있는 드라이버 사용 시도
-                print("⚠️ 드라이버 경로를 찾지 못해 시스템 PATH의 드라이버를 사용합니다.")
-                self.driver = webdriver.Chrome(options=options)
-            
+                uc_options.add_argument('--window-position=1850,1000')
+                headless_flag = False
+
+            print("⏳ [2/2] 브라우저 실행 중...")
+            step_start = perf_time.time()
+
+            self.driver = uc.Chrome(
+                options=uc_options,
+                headless=headless_flag,
+                use_subprocess=False,
+            )
+
             elapsed = perf_time.time() - total_start
-            print(f"⏱️  Chrome 총 시작 시간: {elapsed:.2f}초 (브라우저 실행: {perf_time.time() - step_start:.2f}초)")
-            
-            # WebDriver 속성 숨기기 (드라이버가 성공적으로 생성된 경우에만)
+            print(f"⏱️  UC Chrome 총 시작 시간: {elapsed:.2f}초")
+
+        except ImportError:
+            # UC 설치 안 된 경우 기존 방식으로 fallback
+            print("⚠️ undetected-chromedriver 미설치 — 기본 Selenium으로 대체 시작...")
+            import time as perf_time
+            from webdriver_manager.chrome import ChromeDriverManager
+
+            options = webdriver.ChromeOptions()
+            options.page_load_strategy = 'eager'
+            options.add_argument('--no-sandbox')
+            options.add_argument('--disable-dev-shm-usage')
+            options.add_argument('--disable-gpu')
+            options.add_argument('--disable-blink-features=AutomationControlled')
+            options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            options.add_experimental_option('useAutomationExtension', False)
+            options.add_argument(f'--user-data-dir={self.temp_user_data}')
+            options.add_argument('--window-size=1920,1080')
+            if self.headless:
+                options.add_argument('--headless=new')
+            else:
+                options.add_argument('--window-position=1850,1000')
+
+            try:
+                driver_path = ChromeDriverManager().install()
+                driver_dir = os.path.dirname(driver_path)
+                exe = os.path.join(driver_dir, "chromedriver.exe")
+                valid_path = exe if os.path.exists(exe) else (driver_path if driver_path.endswith('.exe') else None)
+                if valid_path:
+                    self.driver = webdriver.Chrome(service=Service(valid_path), options=options)
+                else:
+                    self.driver = webdriver.Chrome(options=options)
+            except Exception as fe:
+                print(f"⚠️ WebDriver Manager 실패, 시스템 PATH 사용: {fe}")
+                self.driver = webdriver.Chrome(options=options)
+
+            # 공통 후처리
             if self.driver:
-                self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+                try:
+                    self.driver.execute_script(
+                        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+                    )
+                except Exception:
+                    pass
                 self.driver.implicitly_wait(10)
                 print("✅ 브라우저 시작 완료")
             else:
@@ -193,6 +160,109 @@ class OliveyoungCrawler:
                 print(f"🗑️  프로파일 폴더 삭제: {self.temp_user_data}")
             except Exception as e:
                 print(f"⚠️  프로파일 폴더 삭제 실패: {e}")
+
+
+    def login(self, user_id: str, password: str) -> bool:
+        """
+        올리브영 로그인 수행 (로그인 성공 시 True 반환)
+        - 실제 로그인 URL: /store/login/loginForm.do
+        - 쿠키(MBR_CD 또는 redirectUrl 소실)로 로그인 상태 판단
+        """
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.support import expected_conditions as EC
+
+        if not user_id or not password:
+            print("⚠️  올리브영 ID/PW가 설정되지 않아 로그인을 건너뜁니다.")
+            return False
+
+        LOGIN_URL = "https://www.oliveyoung.co.kr/store/login/loginForm.do"
+        MAIN_URL  = "https://www.oliveyoung.co.kr"
+
+        def is_logged_in() -> bool:
+            """쿠키로 로그인 상태 판단 (MBR_CD, OLVTR_SID, OLV_SESSION 중 하나)"""
+            try:
+                cookies = {c['name']: c['value'] for c in self.driver.get_cookies()}
+                return bool(
+                    cookies.get('MBR_CD') or
+                    cookies.get('OLVTR_SID') or
+                    cookies.get('OLV_SESSION')
+                )
+            except Exception:
+                return False
+
+        # ── 이미 로그인 상태 확인 ─────────────────────────────────────
+        try:
+            self.driver.get(MAIN_URL)
+            time.sleep(1)
+            if is_logged_in():
+                print("✅ 이미 로그인된 상태입니다.")
+                return True
+        except Exception:
+            pass
+
+        # ── 로그인 시도 ───────────────────────────────────────────────
+        try:
+            print("🔐 올리브영 로그인 시도 중...")
+            self.driver.get(LOGIN_URL)
+            time.sleep(2)
+
+            wait = WebDriverWait(self.driver, 10)
+
+            # ID 입력 — 올리브영 실제 폼: id="loginId", name="loginId"
+            id_input = wait.until(EC.presence_of_element_located(
+                (By.CSS_SELECTOR,
+                 "input#loginId, input[name='loginId'], input[name='userId'], input#userId")
+            ))
+            id_input.clear()
+            id_input.send_keys(user_id)
+            print(f"  📝 아이디 입력 완료 (field: {id_input.get_attribute('id') or id_input.get_attribute('name')})")
+
+            # PW 입력 — 올리브영 실제 폼: id="password", name="password"
+            pw_input = self.driver.find_element(
+                By.CSS_SELECTOR,
+                "input#password, input[name='password'], input[name='userPasswd'], input[type='password']"
+            )
+            pw_input.clear()
+            pw_input.send_keys(password)
+            print(f"  🔑 비밀번호 입력 완료 (field: {pw_input.get_attribute('id') or pw_input.get_attribute('name')})")
+
+
+            # 로그인 버튼 클릭 (여러 방식 시도)
+            clicked = False
+            for btn_sel in ["button.btn_login", ".login-btn", "button[type='submit']", "input[type='submit']"]:
+                try:
+                    btn = self.driver.find_element(By.CSS_SELECTOR, btn_sel)
+                    btn.click()
+                    clicked = True
+                    print(f"  🖱️ 로그인 버튼 클릭 ({btn_sel})")
+                    break
+                except Exception:
+                    continue
+
+            if not clicked:
+                # JS로 폼 직접 submit
+                print("  ⚠️ 버튼 미발견 — JS 폼 submit 시도")
+                self.driver.execute_script(
+                    "document.querySelector('form').submit();"
+                )
+
+            time.sleep(3)
+
+            # 성공 여부 확인
+            if is_logged_in():
+                print("✅ 올리브영 로그인 성공!")
+                return True
+            if "loginForm" not in self.driver.current_url:
+                print("✅ 올리브영 로그인 성공! (URL 이탈 확인)")
+                return True
+
+            print(f"❌ 로그인 실패 — 현재 URL: {self.driver.current_url}")
+            print("   ID/PW를 확인하거나 브라우저에서 수동 로그인 후 재시도하세요.")
+            return False
+
+        except Exception as e:
+            print(f"❌ 로그인 중 오류 발생: {e}")
+            return False
 
     def is_alive(self) -> bool:
         """브라우저 세션이 유효한지 확인"""

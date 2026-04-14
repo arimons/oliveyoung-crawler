@@ -73,97 +73,54 @@ class ProductDetailCrawler:
             print("✅ 페이지 로딩 완료")
         except:
             print("⚠️  페이지 로딩 대기 타임아웃, 계속 진행")
-            time.sleep(2)
+            time.sleep(1)
 
     def detect_layout_type(self) -> str:
         """
         현재 페이지의 레이아웃 타입 감지 (Legacy vs New)
-        
+        - JS querySelector 사용: implicitly_wait 무관하게 즉시 판단
+
         Returns:
             'legacy' 또는 'new'
         """
         try:
             if self.cached_layout_type:
                 return self.cached_layout_type
-                
+
             print("🔍 레이아웃 타입 감지 중...")
-            
-            # Legacy layout 상품명 선택자 확인
-            legacy_selectors = [
-                "#Contents > div.prd_detail_box.renew > div.right_area > div > p.prd_name",
-                "p.prd_name"
-            ]
-            
-            # New layout 상품명 선택자 확인  
-            new_selectors = [
-                "div[class*='GoodsDetailInfo_title-area'] > h3",
-                "div[class*='title-area'] > h3"
-            ]
-            
-            # Legacy layout 시도
-            for selector in legacy_selectors:
-                try:
-                    elem = self.driver.find_element(By.CSS_SELECTOR, selector)
-                    if elem.text.strip():
-                        print("  ✅ Legacy Layout 감지!")
-                        self.cached_layout_type = 'legacy'
-                        return 'legacy'
-                except:
-                    continue
-            
-            # New layout 시도
-            for selector in new_selectors:
-                try:
-                    elem = self.driver.find_element(By.CSS_SELECTOR, selector)
-                    if elem.text.strip():
-                        print("  ✅ New Layout 감지!")
-                        self.cached_layout_type = 'new'
-                        return 'new'
-                except:
-                    continue
-                    
-            # 둘 다 실패하면 JavaScript로 확인
+
+            # JS로 한 번에 판단 (implicitly_wait 영향 없음, 즉시 반환)
             layout_type = self.driver.execute_script("""
-                // Legacy layout 패턴 확인
-                const legacyIndicators = [
+                var legacySelectors = [
+                    '#Contents > div.prd_detail_box.renew > div.right_area > div > p.prd_name',
+                    'p.prd_name',
                     '#Contents',
                     '.prd_detail_box.renew',
                     '#repReview',
                     '#buyInfo',
                     '#artcInfo'
                 ];
-                
-                // New layout 패턴 확인
-                const newIndicators = [
-                    'div[class*="GoodsDetailInfo"]',
-                    'div[class*="ReviewArea"]',
-                    'div[class*="page_product-details-wrapper"]'
+                var newSelectors = [
+                    "div[class*='GoodsDetailInfo_title-area'] > h3",
+                    "div[class*='GoodsDetailInfo']",
+                    "div[class*='ReviewArea']",
+                    "div[class*='page_product-details-wrapper']"
                 ];
-                
-                let legacyScore = 0;
-                let newScore = 0;
-                
-                // Legacy 점수 계산
-                legacyIndicators.forEach(selector => {
-                    if (document.querySelector(selector)) {
-                        legacyScore++;
-                    }
-                });
-                
-                // New 점수 계산
-                newIndicators.forEach(selector => {
-                    if (document.querySelector(selector)) {
-                        newScore++;
-                    }
-                });
-                
+
+                var legacyScore = 0, newScore = 0;
+                for (var i = 0; i < legacySelectors.length; i++) {
+                    if (document.querySelector(legacySelectors[i])) legacyScore++;
+                }
+                for (var j = 0; j < newSelectors.length; j++) {
+                    if (document.querySelector(newSelectors[j])) newScore++;
+                }
                 return legacyScore > newScore ? 'legacy' : 'new';
             """)
-            
-            print(f"  ✅ JavaScript 감지 결과: {layout_type.title()} Layout")
+
+            print(f"  ✅ {layout_type.title()} Layout 감지!")
             self.cached_layout_type = layout_type
             return layout_type
-            
+
         except Exception as e:
             print(f"  ⚠️ 레이아웃 감지 실패: {e}, Legacy로 기본 설정")
             return 'legacy'
@@ -180,216 +137,74 @@ class ProductDetailCrawler:
             
             # JavaScript로 강력한 탭 클릭 및 정렬 처리
             success = self.driver.execute_script("""
-                console.log('🔍 리뷰 탭 및 정렬 JavaScript 처리 시작');
-                
-                let tabClicked = false;
-                let sortClicked = false;
-                
-                // ========== 1단계: 리뷰 탭 클릭 ==========
-                
-                // Legacy layout 리뷰 탭들
-                const legacyTabSelectors = [
+                var tabClicked = false;
+                var sortClicked = false;
+
+                var allTabSelectors = [
                     '#reviewInfo > a',
                     '#reviewInfo a',
-                    'a[href*="#reviewInfo"]',
-                    'a[onclick*="reviewInfo"]'
-                ];
-                
-                // New layout 리뷰 탭들  
-                const newTabSelectors = [
                     '#tab-panels > section > ul > li:nth-child(3) > button',
                     'button[data-tab="review"]',
-                    'button[aria-controls*="review"]',
                     'li:nth-child(3) > button'
                 ];
-                
-                // 모든 가능한 리뷰 탭 선택자 시도
-                const allTabSelectors = [...legacyTabSelectors, ...newTabSelectors];
-                
-                for (let selector of allTabSelectors) {
+
+                for (var i = 0; i < allTabSelectors.length; i++) {
                     try {
-                        const tab = document.querySelector(selector);
+                        var tab = document.querySelector(allTabSelectors[i]);
                         if (tab) {
-                            // 스크롤해서 보이게 하기
-                            tab.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                            
-                            // 클릭 시도
+                            tab.scrollIntoView({ block: 'center' });
                             tab.click();
-                            
-                            console.log(`✅ 리뷰 탭 클릭 성공: ${selector}`);
                             tabClicked = true;
                             break;
                         }
-                    } catch (e) {
-                        console.log(`⚠️ 리뷰 탭 클릭 실패 (${selector}): ${e.message}`);
-                    }
+                    } catch(e) {}
                 }
-                
-                // 탭 클릭 후 잠시 대기 (리뷰 영역 로딩)
+
                 if (tabClicked) {
-                    // 동기적으로 대기하기 위해 busywait 사용
-                    const start = Date.now();
-                    while (Date.now() - start < 2000) {
-                        // 2초 대기
-                    }
+                    var s = Date.now();
+                    while (Date.now() - s < 2000) {}
                 }
-                
-                // ========== 2단계: 최신순 정렬 클릭 ==========
-                
-                // 최신순 관련 텍스트 패턴들
-                const sortTextPatterns = ['최신순', '최신 순', '최신', '최신등록순', 'newest', 'latest'];
-                
-                // 정렬 관련 선택자들 (사용자 제공 선택자 최우선)
-                const sortSelectors = [
-                    '#gdasSort > li:nth-child(3) > a',  // 사용자 제공 선택자 (최신순)
+
+                var sortSelectors = [
+                    '#gdasSort > li:nth-child(3) > a',
                     'a[data-sort-type-code="latest"]',
-                    'a[data-value="02"]',
-                    'select[name*="sort"]',
-                    'select[id*="sort"]', 
-                    'button[data-sort]',
-                    '.sort-option',
-                    '.sorting-option',
-                    'a[onclick*="sort"]',
-                    'button[onclick*="sort"]'
+                    'a[data-value="02"]'
                 ];
-                
-                // 정렬 선택자 먼저 시도
-                for (let selector of sortSelectors) {
+
+                for (var j = 0; j < sortSelectors.length; j++) {
                     try {
-                        const sortElem = document.querySelector(selector);
+                        var sortElem = document.querySelector(sortSelectors[j]);
                         if (sortElem) {
-                            // 요소가 보이도록 스크롤
-                            sortElem.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                            
-                            // href="javascript:;" 인 경우 강제 클릭
-                            if (sortElem.tagName.toLowerCase() === 'a') {
-                                // JavaScript 링크 강제 실행
-                                sortElem.click();
-                                
-                                // onclick 이벤트가 있으면 직접 실행
-                                const onClickAttr = sortElem.getAttribute('onclick');
-                                if (onClickAttr) {
-                                    eval(onClickAttr);
-                                }
-                                
-                                console.log(`✅ 최신순 정렬 클릭 성공 (선택자): ${selector}`);
-                                sortClicked = true;
-                                
-                                // 클릭 후 대기
-                                const waitStart = Date.now();
-                                while (Date.now() - waitStart < 1000) {
-                                    // 1초 대기
-                                }
-                                break;
-                            } else {
-                                sortElem.click();
-                                console.log(`✅ 최신순 정렬 클릭 성공 (선택자): ${selector}`);
-                                sortClicked = true;
-                                
-                                // 클릭 후 대기
-                                const waitStart2 = Date.now();
-                                while (Date.now() - waitStart2 < 1000) {
-                                    // 1초 대기
-                                }
-                                break;
-                            }
+                            sortElem.scrollIntoView({ block: 'center' });
+                            sortElem.click();
+                            sortClicked = true;
+                            var ws = Date.now();
+                            while (Date.now() - ws < 1000) {}
+                            break;
                         }
-                    } catch (e) {
-                        console.log(`⚠️ 선택자 시도 실패 (${selector}): ${e.message}`);
-                    }
+                    } catch(e) {}
                 }
-                
-                // 선택자로 실패하면 텍스트 기반 검색
+
                 if (!sortClicked) {
-                    console.log('선택자 시도 실패, 텍스트 기반 검색 시작');
-                    const allElements = document.querySelectorAll('*');
-                    for (let elem of allElements) {
-                    const text = elem.textContent || '';
-                    const tagName = elem.tagName.toLowerCase();
-                    
-                    // 클릭 가능한 요소만 확인
-                    if (['button', 'a', 'option', 'li', 'span'].includes(tagName)) {
-                        for (let pattern of sortTextPatterns) {
-                            if (text.trim() === pattern || text.includes(pattern)) {
-                                try {
-                                    // 요소가 보이도록 스크롤
-                                    elem.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                                    
-                                    // Select의 option인 경우 select를 찾아서 value 설정
-                                    if (tagName === 'option') {
-                                        const select = elem.closest('select');
-                                        if (select) {
-                                            select.value = elem.value;
-                                            // change 이벤트 발생
-                                            select.dispatchEvent(new Event('change', { bubbles: true }));
-                                            console.log(`✅ 최신순 정렬 선택 (select): ${text.trim()}`);
-                                            sortClicked = true;
-                                            break;
-                                        }
-                                    } else {
-                                        // 일반 클릭
-                                        elem.click();
-                                        console.log(`✅ 최신순 정렬 클릭 (${tagName}): ${text.trim()}`);
-                                        sortClicked = true;
-                                        break;
-                                    }
-                                } catch (e) {
-                                    console.log(`⚠️ 최신순 클릭 실패 (${text.trim()}): ${e.message}`);
-                                }
-                            }
-                        }
-                        if (sortClicked) break;
-                    }
-                }
-                
-                // 특별히 드롭다운이나 필터 버튼들도 시도
-                if (!sortClicked) {
-                    const filterButtons = document.querySelectorAll('button, a, .filter, .dropdown');
-                    for (let btn of filterButtons) {
-                        const text = btn.textContent || '';
-                        if (text.includes('정렬') || text.includes('순서') || text.includes('sort')) {
+                    var candidates = document.querySelectorAll('button, a, li, span');
+                    for (var k = 0; k < candidates.length; k++) {
+                        var txt = (candidates[k].textContent || '').trim();
+                        if (txt === '최신순' || txt === '최신') {
                             try {
-                                btn.click();
-                                console.log(`✅ 정렬 관련 버튼 클릭: ${text.trim()}`);
-                                
-                                // 클릭 후 최신순 옵션 다시 찾기
-                                setTimeout(() => {
-                                    const newOptions = document.querySelectorAll('*');
-                                    for (let opt of newOptions) {
-                                        const optText = opt.textContent || '';
-                                        if (optText.includes('최신')) {
-                                            try {
-                     if response.status_code != 200:
-                        # 403 Forbidden은 즉시 중단 (WAF 차단)
-                        if response.status_code == 403:
-                            print(f"  ⚠️ API 접근이 거부되었습니다 (403).")
-                            raise Exception("API Access Denied (WAF Block)")
-                            
-                        consecutive_errors += 1
-                        print(f"  ⚠️ API 호출 실패 (Status: {response.status_code}) - 시도 {consecutive_errors}/{MAX_RETRIES}")
-                        
-                        if consecutive_errors >= MAX_RETRIES:
-                             raise Exception(f"API 반복 실패 (Status: {response.status_code})")
-                             
-                        time.sleep(2)
-                        continue                }
-                                    }
-                                }, 500);
+                                candidates[k].click();
+                                sortClicked = true;
                                 break;
-                            } catch (e) {
-                                console.log(`⚠️ 정렬 버튼 클릭 실패: ${e.message}`);
-                            }
+                            } catch(e) {}
                         }
                     }
                 }
-                
-                console.log(`🎯 결과: 탭클릭=${tabClicked}, 정렬=${sortClicked}`);
-                return tabClicked; // 탭 클릭만 성공하면 OK (정렬은 옵션)
+
+                return tabClicked;
             """)
-            
+
             if success:
                 print("  ✅ JavaScript 리뷰 탭 클릭 성공")
-                time.sleep(3)  # 정렬 완료 대기
+                time.sleep(1.5)  # 정렬 완료 대기
                 return True
             else:
                 print("  ⚠️ JavaScript 리뷰 탭 클릭 실패")
@@ -643,7 +458,7 @@ class ProductDetailCrawler:
                 buyinfo_button = self.driver.find_element(By.CSS_SELECTOR, "#buyInfo > a")
                 self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", buyinfo_button)
                 buyinfo_button.click()
-                time.sleep(2)  # 정보 로딩 대기
+                time.sleep(1)  # 정보 로딩 대기
                 print("  ✅ #buyInfo > a 클릭 완료")
             except Exception as e:
                 print(f"  ⚠️ #buyInfo > a 클릭 실패: {e}")
@@ -1613,13 +1428,13 @@ class ProductDetailCrawler:
 
             if not price:
                 try:
-                    # Meta tag for price? (Not standard, but maybe description)
                     # Alternative price selectors
                     price_selectors = [
                         ".price-2 strong", # New layout
                         ".price strong",
                         ".prd_price .price"
                     ]
+                    self.driver.implicitly_wait(0) # Disable wait to avoid 30s delay
                     for sel in price_selectors:
                         try:
                             price_elem = self.driver.find_element(By.CSS_SELECTOR, sel)
@@ -1631,6 +1446,8 @@ class ProductDetailCrawler:
                             continue
                 except:
                     pass
+                finally:
+                    self.driver.implicitly_wait(10) # Restore wait
 
             product_info["상품명"] = name if name else "정보 없음"
             product_info["정상가"] = before_price if before_price else (price if price else "정보 없음")
@@ -1638,32 +1455,19 @@ class ProductDetailCrawler:
             product_info["상품_URL"] = self.driver.current_url
 
             # Thumbnail Extraction (User Provided Selector)
-            # #main > div.page_product-details-wrapper___t38G > div > div.page_left-section__qXr0Q > div > div > div > div.swiper-wrapper > div.swiper-slide.swiper-slide-active > div > img
+            # #main > div.page_product-details-wrapper___t38G > ... > img
             try:
+                self.driver.implicitly_wait(0) # Disable wait
                 thumb_selector = "#main > div.page_product-details-wrapper___t38G > div > div.page_left-section__qXr0Q > div > div > div > div.swiper-wrapper > div.swiper-slide.swiper-slide-active > div > img"
                 thumb_elem = self.driver.find_element(By.CSS_SELECTOR, thumb_selector)
                 thumb_url = thumb_elem.get_attribute("src")
+                self.driver.implicitly_wait(10) # Restore wait
                 
                 if thumb_url:
                     product_info["썸네일_URL"] = thumb_url
                     print(f"  🖼️ 썸네일 URL 추출: {thumb_url}")
-                    
-                    # Download thumbnail
-                    try:
-                        import requests
-                        response = requests.get(thumb_url, stream=True)
-                        if response.status_code == 200:
-                            # We don't have the output path here easily, but we can return the URL 
-                            # and let the main crawler handle downloading, or we can try to save it if we know the path.
-                            # Actually, extract_product_info_from_detail is called before directory creation in some flows,
-                            # but usually the directory is created in crawl_product_detail_by_url.
-                            # Let's just return the URL in product_info and handle download in the main loop or here if we can pass the path.
-                            # For now, just saving the URL. The main crawler (oliveyoung_crawler.py) saves product_info.json.
-                            # We can add a separate step to download this image in oliveyoung_crawler.py
-                            pass
-                    except Exception as e:
-                        print(f"  ⚠️ 썸네일 다운로드 실패: {e}")
             except:
+                self.driver.implicitly_wait(10) # Restore wait
                 # Fallback for legacy layout
                 try:
                     thumb_elem = self.driver.find_element(By.CSS_SELECTOR, "#mainImg")

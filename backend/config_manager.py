@@ -29,7 +29,7 @@ class ConfigManager:
         Always reloads .env to get the latest values.
         
         Args:
-            model: Model name (e.g., 'gpt-4o-mini', 'gemini-2.5-flash')
+            model: Model name (e.g., 'gpt-4o-mini', 'gemini-3-flash-preview')
         
         Returns:
             str: The API key for the specified model, or empty string if not set
