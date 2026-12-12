@@ -357,6 +357,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    import os
+    os.environ.setdefault("BEAUTYSCOPE_DATA", str(Path(args.db).parent))
     if args.show_browser:
         import os
         os.environ["BEAUTYSCOPE_SHOW_BROWSER"] = "1"

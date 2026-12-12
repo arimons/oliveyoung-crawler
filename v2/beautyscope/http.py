@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from .blocking import BlockedError, DailyCapReached, RateLimitedError, header_challenge, looks_like_challenge
+from .blocking import BlockedError, DailyCapReached, RateLimitedError, header_challenge, looks_like_challenge, save_evidence
 from .store import Store
 
 log = logging.getLogger("beautyscope.http")
@@ -111,7 +111,9 @@ class Fetcher:
                 reason = looks_like_challenge(resp.status, resp.text)
             if reason:
                 self.store.set_cooldown(self.site, self.s.cooldown_hours, reason)
-                raise BlockedError(f"{self.site}: 봇 확인/차단 화면 감지 → 풀지 않고 멈춤. {reason}")
+                saved = save_evidence(resp.text, self.site)
+                where = f" 받은 화면은 {saved} 에 저장했어요." if saved else ""
+                raise BlockedError(f"{self.site}: 봇 확인/차단 화면 감지 → 풀지 않고 멈춤. {reason}.{where}")
             return resp
         raise RateLimitedError("unreachable")
 

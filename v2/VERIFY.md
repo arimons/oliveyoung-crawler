@@ -59,3 +59,9 @@
 - python -m beautyscope --db data/verify.db discover --search 선크림
 - python -m beautyscope --db data/verify.db discover A000001004727
 - 두 보고서(data/discover_oliveyoung_search.json, data/discover_oliveyoung_A000001004727.json)를 붙여 주면 search_api, review_api 를 채운다
+
+2026-12-13 맥에서 discover --search 선크림 → 브라우저에서 'challenge-platform' 표시로 차단 판정, 멈춤
+- 같은 맥 브라우저로는 확인 화면이 없었고, 받은 검색/상세 HTML 에도 그 글자가 없었음
+- Cloudflare 는 정상 페이지에도 감시용 스크립트(/cdn-cgi/challenge-platform/scripts/jsd/...)를 끼워 넣는다 → 잘못된 판정으로 봄
+- 고친 것: 그 글자만으로는 차단으로 보지 않음. 진짜 확인 화면 표시(window._cf_chl_opt, /orchestrate/ 스크립트, 제목, cf-mitigated 머리말)만 봄
+- 고친 것: 차단으로 판정하면 그 화면을 data/blocked_pages/ 에 저장 (요청 추가 없음)

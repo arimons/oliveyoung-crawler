@@ -30,6 +30,10 @@ class FakeSession:
 
 FAST = dict(min_interval=0, jitter=0, backoff_base=0.01)
 
+# 테스트 중 차단 화면 저장 파일이 작업 폴더에 생기지 않게
+import os as _os
+_os.environ["BEAUTYSCOPE_DATA"] = tempfile.mkdtemp()
+
 
 def tmp_store():
     d = tempfile.mkdtemp()
@@ -97,6 +101,30 @@ class FetcherTests(unittest.TestCase):
                 + "<script>window._cf_chl_opt={}</script></body></html>")
         self.assertIsNotNone(looks_like_challenge(200, page))
         self.assertIsNotNone(looks_like_challenge(200, page.replace("잠시만 기다려 주세요", "올리브영")))
+
+    def test_cloudflare_beacon_on_normal_page_is_not_block(self):
+        # 정상 페이지에 Cloudflare 가 끼워 넣는 감시 스크립트 (브라우저 화면에서 보임)
+        normal = ("<html><head><title>선크림 검색 | 올리브영</title>"
+                  "<script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script>"
+                  "<script src='/cdn-cgi/challenge-platform/h/b/scripts/jsd/abc/main.js'></script></head><body>"
+                  + "상품 " * 8000 + "</body></html>")
+        self.assertIsNone(looks_like_challenge(200, normal))
+        real = ("<html><head><title>잠시만 기다려 주세요 - 올리브영</title></head><body><script>"
+                "window._cf_chl_opt={};</script><script src='/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1'>"
+                "</script></body></html>")
+        self.assertIsNotNone(looks_like_challenge(200, real.replace("잠시만 기다려 주세요", "올리브영")))
+
+    def test_blocked_response_is_saved(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.dict("os.environ", {"BEAUTYSCOPE_DATA": d}):
+            st = tmp_store()
+            f = Fetcher("s", st, FetchSettings(**FAST),
+                        session=FakeSession([FakeResp(403, "<title>Just a moment...</title>")]))
+            with self.assertRaises(BlockedError) as cm:
+                f.get("https://x/")
+        saved = list((Path(d) / "blocked_pages").glob("*.html"))
+        self.assertEqual(len(saved), 1)
+        self.assertIn(str(saved[0]), str(cm.exception))
 
     def test_thin_page(self):
         from beautyscope.blocking import thin_page_reason

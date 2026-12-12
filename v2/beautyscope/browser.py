@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from .blocking import BlockedError, looks_like_challenge
+from .blocking import BlockedError, looks_like_challenge, save_evidence
 
 log = logging.getLogger("beautyscope.browser")
 
@@ -85,9 +85,12 @@ class BrowserSession:
         self.check_blocked()
 
     def check_blocked(self) -> None:
-        reason = looks_like_challenge(200, self.page.content())
+        html = self.page.content()
+        reason = looks_like_challenge(200, html)
         if reason:
-            raise BlockedError(f"브라우저에서도 봇 확인/차단 화면 감지 → 풀지 않고 멈춤. {reason}")
+            saved = save_evidence(html, "browser")
+            where = f" 감지한 화면을 {saved} 에 저장했어요." if saved else ""
+            raise BlockedError(f"브라우저에서도 봇 확인/차단 화면 감지 → 풀지 않고 멈춤. {reason}.{where}")
 
     def click_text(self, text: str, role: str = "button") -> bool:
         """화면의 버튼을 글자로 찾아 누른다 (Shadow DOM 안쪽도 찾음)."""

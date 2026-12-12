@@ -4,12 +4,18 @@
 """
 from __future__ import annotations
 
+import os
 import re
+import time
+from pathlib import Path
 
 # 이 표시가 있으면 페이지 크기와 상관없이 봇 확인 화면으로 본다
+# 주의: "challenge-platform" 이라는 글자만으로는 판단하지 않는다. Cloudflare 는 정상 페이지에도
+# /cdn-cgi/challenge-platform/scripts/jsd/main.js 같은 감시용 스크립트를 끼워 넣는다(브라우저 화면에서
+# 특히 그렇다). 2026-12-13 맥의 브라우저에서 이것 때문에 정상 검색 페이지를 차단으로 잘못 본 적이 있다.
+# 진짜 확인 화면에는 window._cf_chl_opt 와 /orchestrate/ 스크립트가 있다.
 STRONG_MARKERS = (
     "cf-challenge",
-    "challenge-platform",
     "cf_chl_",
     "just a moment...",
     "attention required! | cloudflare",
@@ -18,7 +24,9 @@ STRONG_MARKERS = (
     "px-captcha",             # PerimeterX
     "_incapsula_resource",
     "window._cf_chl_opt",     # Cloudflare JS 확인 화면 (2026-12 클라우드 서버에서 실제로 받은 화면)
-    "cdn-cgi/challenge-platform",
+    "challenge-platform/h/g/orchestrate",
+    "/orchestrate/chl_page",
+    "/orchestrate/managed",
 )
 # 제목(<title>)에 이 글자가 있으면 기다림/확인 화면으로 본다
 TITLE_MARKERS = (
@@ -117,3 +125,18 @@ def thin_page_reason(status: int, text: str) -> str | None:
     if len(text) < THIN_PAGE:
         return f"페이지가 너무 작음 ({len(text):,} bytes, 정상 화면은 보통 수십-수백 KB)"
     return None
+
+
+def save_evidence(text: str, label: str) -> str | None:
+    """차단으로 판정한 그 응답을 그대로 파일로 남긴다 (요청을 더 보내지 않고, 나중에 진짜 확인 화면이었는지 보기 위해).
+
+    저장 위치: BEAUTYSCOPE_DATA 환경 변수(기본 data) 아래 blocked_pages/.
+    """
+    try:
+        d = Path(os.environ.get("BEAUTYSCOPE_DATA", "data")) / "blocked_pages"
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{time.strftime('%Y%m%d_%H%M%S')}_{re.sub(r'[^A-Za-z0-9_-]+', '_', label)[:40]}.html"
+        path.write_text(text or "", encoding="utf-8")
+        return str(path)
+    except Exception:
+        return None
