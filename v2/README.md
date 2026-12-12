@@ -87,6 +87,15 @@ python -m beautyscope discover --search 선크림
 
 `data/discover_oliveyoung_search.json` 의 `best_search_candidate` 에 목록을 불러온 주소, 방식(GET/POST), 보낸 값이 나옵니다. 그 값을 `beautyscope.json` 의 `oliveyoung.search_api` 에 적어 주세요 (`beautyscope.example.json` 참고). 검색어 자리에는 `{query}`, 건너뛸 개수에는 `{start}`, 한 번에 받을 개수에는 `{size}` 를 넣어요.
 
+`discover` 의 브라우저가 Cloudflare 확인 화면에 막히면 (2026-12 맥에서 실제로 막힘) 평소 쓰는 브라우저로 직접 찾는 방법이 있어요. 확인 화면을 풀거나 피해 가는 게 아니라, 사람이 페이지를 한 번 여는 것과 같아요.
+
+1. 평소 쓰는 크롬에서 올리브영 검색 페이지를 열고 `선크림` 을 검색
+2. 개발자 도구(⌥⌘I) > Network 탭 > `Fetch/XHR` 만 보기
+3. 페이지를 한 번 새로 고친 뒤, 상품 목록이 담긴 요청을 찾기 (Response 탭에 상품 이름이 보이는 것)
+4. 그 요청을 오른쪽 클릭 > Copy > Copy as cURL 로 복사해서 붙여 주기
+
+복사한 내용에는 로그인 쿠키가 들어 있을 수 있어요. 붙이기 전에 `-b '...'` 나 `cookie:` 줄은 지워 주세요. 주소와 보낸 값만 있으면 충분합니다. 리뷰 데이터 주소도 상품 페이지의 리뷰 탭을 열고 같은 방법으로 찾을 수 있어요.
+
 랭킹과 상품 상세는 브라우저 없이 바로 읽힙니다. 상세의 평점과 리뷰 수는 페이지가 뜬 뒤 따로 오기 때문에 HTML 만으로는 비어 있고, 리뷰 데이터 주소를 찾으면 함께 채워집니다.
 
 ## 리뷰 수집을 브라우저 없이 바꾸는 방법 (한 번만)

@@ -65,3 +65,11 @@
 - Cloudflare 는 정상 페이지에도 감시용 스크립트(/cdn-cgi/challenge-platform/scripts/jsd/...)를 끼워 넣는다 → 잘못된 판정으로 봄
 - 고친 것: 그 글자만으로는 차단으로 보지 않음. 진짜 확인 화면 표시(window._cf_chl_opt, /orchestrate/ 스크립트, 제목, cf-mitigated 머리말)만 봄
 - 고친 것: 차단으로 판정하면 그 화면을 data/blocked_pages/ 에 저장 (요청 추가 없음)
+
+2026-12-13 01:04 맥에서 고친 코드로 discover --search 선크림 → 이번에는 진짜 확인 화면
+- 저장된 화면(data/blocked_pages/20261213_010403_browser.html): 제목 '잠시만 기다리십시오…', window._cf_chl_opt, challenge-error-text 있음 → 실제 Cloudflare 확인 화면 맞음
+- 화면은 풀지 않았고, 상품 페이지 discover 는 돌리지 않음
+- 앞서 같은 맥에서 브라우저 없이(HTTP) 받은 검색·상세·랭킹 페이지는 막히지 않았음 → 자동으로 띄운 브라우저가 확인 대상이 되는 것으로 보임
+- 정리: 목록·리뷰 주소는 자동 브라우저 대신 평소 크롬의 개발자 도구로 한 번 찾는다 (README '검색을 브라우저 없이 바꾸는 방법' 참고). 찾고 나면 수집은 브라우저 없이 한다
+- 같은 밤에 여러 번 요청했으므로, 다음 시도는 시간을 두고 한다
+
