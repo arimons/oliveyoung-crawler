@@ -169,7 +169,62 @@ DATA_ATTR_LIST = """<ul><li class="item" data-goodsno="A000000222222"><span clas
 <p class="tx_name">진정 토너</p><span class="tx_cur"><span class="tx_num">15,000</span>원</span></li></ul>"""
 
 
+
+# 2026-12-12 맥에서 받은 실제 페이지 구조를 줄여서 옮긴 것
+SEARCH_SHELL = """<html><head><title>선크림 검색 | 올리브영</title>
+<script src="https://static.oliveyoung.co.kr/pc-static-root/js/netfunnel/netfunnel.js"></script></head><body>
+<form name="search" id="search" action="/store/search/getSearchMain.do"><input type="hidden" name="query" value="선크림"/></form>
+<!-- 컬럼형 리스트 -->
+<div id="ajaxList">
+	</div>
+<script>var data = {goodsNo : $(this).attr("data-ref-goodsNo")};</script>
+""" + ("<!-- filler -->" * 2000) + "</body></html>"
+
+DETAIL_NEW = r"""<html><head><title>달바 퍼플 톤업 선크림 | 올리브영</title>
+<meta property="og:image" content="https://image.oliveyoung.co.kr/x.png"/></head><body>
+<div class="GoodsDetailInfo_title-area__unu7g" data-qa-name="text-product-title"><h3 class="GoodsDetailInfo_title__Vl_IP">달바 퍼플 톤업 선크림 50ml+50ml</h3></div>
+<div class="GoodsDetailInfo_price-area__RE0Gc"><s data-qa-name="text-product-original-price"><span>51,000</span><span>원</span></s>
+<em><span>33</span><span>%</span></em><button><span data-qa-name="text-product-discount-price"><span>33,900</span><span>원 </span></span></button>
+<p class="GoodsDetailInfo_price-day__XCEBl">(<!-- -->10<!-- -->ml<!-- -->당 <span>3,390</span><span>원</span>)</p></div>
+<script>self.__next_f.push([1,"{\"goodsNumber\":\"A000001004727\",\"goodsName\":\"달바 퍼플 톤업 선크림 50ml+50ml\",\"standardCategory\":{\"upperCategoryName\":\"기초화장품\",\"middleCategoryName\":\"선케어\",\"lowerCategoryName\":\"선블록\"},\"onlineBrandName\":\"달바\",\"salePrice\":51000,\"finalPrice\":33900,\"unitInfo\":{\"price\":3390,\"priceUnit\":\"10\"}}"])</script>
+</body></html>"""
+
+QUEUE_MAIN = ("<html><head><title>올리브영</title><script src='/js/netfunnel/netfunnel.js'></script>"
+              "<script>NetFunnel_Action({}, function(){ location.replace('main/main.do?oy=0'); });</script>"
+              + "a" * 1800 + "</head></html>")
+
 class OliveYoungParseTests(unittest.TestCase):
+    def test_new_detail_page_prices(self):
+        oy = OliveYoung(Fetcher("oliveyoung", tmp_store(), FetchSettings(**FAST), session=FakeSession([])), tmp_store())
+        p = oy.parse_product("A000001004727", DETAIL_NEW)
+        self.assertEqual((p.price, p.list_price), (33900, 51000))   # 10ml당 3,390원 을 가격으로 잡지 않음
+        self.assertEqual(p.brand, "달바")
+        self.assertEqual(p.category, "기초화장품 > 선케어 > 선블록")
+        self.assertTrue(p.name.startswith("달바 퍼플"))
+        # 화면 표시(data-qa-name)가 없어도 심어 둔 데이터로 같은 값
+        import re as _re
+        bare = _re.sub(r'data-qa-name="[^"]+"', "", DETAIL_NEW)
+        q = oy.parse_product("A000001004727", bare)
+        self.assertEqual((q.price, q.list_price, q.brand), (33900, 51000, "달바"))
+
+    def test_search_results_load_later(self):
+        st = tmp_store()
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=FakeSession([FakeResp(200, SEARCH_SHELL)])),
+                        st, allow_browser=False)
+        self.assertEqual(oy.search("선크림"), [])
+        self.assertIn("discover --search", oy.notice)
+
+    def test_search_api_html_fragment_and_json(self):
+        st = tmp_store()
+        api = {"url": "https://www.oliveyoung.co.kr/store/search/list.do", "method": "POST",
+               "data": {"query": "{query}", "startCount": "{start}", "listnum": "{size}"}, "page_size": 2, "max_pages": 3}
+        json_page = json.dumps({"html": SEARCH_HTML.replace("A000000184228", "A000000333333").replace("A000000999999", "A000000444444")})
+        sess = FakeSession([FakeResp(200, SEARCH_HTML), FakeResp(200, json_page), FakeResp(200, "<div></div>")])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, {"search_api": api})
+        items = oy.search("선크림", limit=10)
+        self.assertEqual([i.product_id for i in items], ["A000000184228", "A000000999999", "A000000333333", "A000000444444"])
+        self.assertEqual(sess.calls[1][2]["data"], {"query": "선크림", "startCount": "2", "listnum": "2"})
+
     def test_list_from_embedded_json(self):
         oy = OliveYoung(Fetcher("oliveyoung", tmp_store(), FetchSettings(**FAST), session=FakeSession([])), tmp_store())
         items = oy.parse_cards(NEXT_DATA_LIST)
@@ -269,6 +324,22 @@ class CliTests(unittest.TestCase):
         self.assertEqual(steps["search"]["result"], "suspect")
         self.assertEqual(steps["product"]["result"], "ok")   # 랭킹 첫 상품으로 상세 확인
         self.assertTrue(Path(steps["search"]["raw_file"]).read_text().startswith("<html><title>검색"))
+
+    def test_probe_queue_main_and_search_needing_setup(self):
+        from beautyscope import cli
+        pages = [FakeResp(200, QUEUE_MAIN), FakeResp(200, SEARCH_HTML), FakeResp(200, SEARCH_SHELL), FakeResp(200, DETAIL_NEW)]
+        sess = FakeSession(pages)
+        d = tempfile.mkdtemp()
+        real = cli.make_adapter
+        with mock.patch.object(cli, "make_adapter", lambda a, s=None, session=None: real(a, FetchSettings(**FAST), sess)):
+            code = cli.main(["--db", f"{d}/t.db", "--config", f"{d}/none.json", "probe", "--out", f"{d}/r.json"])
+        rep = json.loads(Path(f"{d}/r.json").read_text())
+        steps = {s["step"]: s for s in rep["modes"]["chrome"]["steps"]}
+        self.assertEqual(code, 0)
+        self.assertIn("대기열", steps["main"]["note"])
+        self.assertEqual(steps["search"]["result"], "setup")
+        self.assertEqual(steps["ranking"]["products_parsed"], 2)
+        self.assertEqual(steps["product"]["result"], "ok")
 
     def test_probe_stops_on_challenge(self):
         from beautyscope import cli

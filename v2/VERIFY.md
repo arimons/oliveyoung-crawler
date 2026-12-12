@@ -45,3 +45,17 @@
 다음에 맥에서 돌릴 것
 - python -m beautyscope --db data/verify.db probe --save-raw
 - 결과 요약과 data/probe_raw/chrome_main.html, chrome_search.html 의 앞부분(처음 3,000자 정도)을 붙여 주면 검색 읽기를 맞춘다
+
+2026-12-13 맥에서 probe --save-raw 결과와 받은 HTML 로 확인한 것
+- 메인: 접속 대기열(NetFunnel) 중간 페이지. 차단 아님, 데이터 없음 → probe 에서 '대기열 페이지'로 따로 표시, 다음 단계로 진행
+- 랭킹: 5개 정상
+- 검색: 페이지는 정상인데 상품 목록 칸(id="ajaxList")이 비어 있음. 목록은 스크립트가 나중에 불러옴
+  → search 는 search_api 설정이 있으면 그 주소로, 없으면 브라우저로 읽도록 바꿈. 주소 찾기: discover --search 선크림
+- 상세: 가격 3,390 은 '10ml당 가격'을 잘못 잡은 것 → 화면 표시(data-qa-name)와 페이지 안 데이터(finalPrice 판매가, salePrice 정가)로 읽도록 고침. 받은 HTML 로 33,900 / 51,000 / 달바 / 기초화장품 > 선케어 > 선블록 확인
+- 평점과 리뷰 수는 상세 HTML 에 없음 (나중에 불러옴)
+
+다음에 맥에서 돌릴 것 (Playwright 필요)
+- python -m beautyscope --db data/verify.db probe
+- python -m beautyscope --db data/verify.db discover --search 선크림
+- python -m beautyscope --db data/verify.db discover A000001004727
+- 두 보고서(data/discover_oliveyoung_search.json, data/discover_oliveyoung_A000001004727.json)를 붙여 주면 search_api, review_api 를 채운다

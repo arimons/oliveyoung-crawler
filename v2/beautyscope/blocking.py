@@ -92,6 +92,17 @@ def looks_like_challenge(status: int, text: str, headers: dict | None = None) ->
 THIN_PAGE = 10000
 
 
+def is_queue_page(text: str) -> bool:
+    """올리브영 메인 같은 곳이 먼저 보내는 '접속 대기열(NetFunnel)' 중간 페이지인지.
+
+    차단이 아니라 사람이 몰릴 때 순서를 정하는 안내 페이지다. 브라우저에서는 스크립트가 돌아
+    진짜 페이지로 넘어간다. 이 프로그램은 대기열을 건너뛰려 하지 않고, 이런 페이지는 건너뛰고
+    데이터가 바로 오는 다른 페이지(랭킹, 상세)를 쓴다.
+    """
+    low = (text or "").lower()
+    return len(text or "") < THIN_PAGE and "netfunnel" in low
+
+
 def thin_page_reason(status: int, text: str) -> str | None:
     """차단 화면은 아니지만 '정상 페이지라고 보기엔 이상한' 응답이면 그 이유를 알려 준다.
 
@@ -99,6 +110,8 @@ def thin_page_reason(status: int, text: str) -> str | None:
     """
     text = text or ""
     low = text.lower()
+    if is_queue_page(text):
+        return f"접속 대기열(NetFunnel) 중간 페이지 ({len(text):,} bytes, 데이터 없음)"
     if re.search(r"<meta[^>]+http-equiv=[\"']?refresh", low) or re.search(r"location\.(replace|href)\s*[=(]", low[:5000]):
         return f"다른 주소로 넘기는 작은 페이지 ({len(text):,} bytes)"
     if len(text) < THIN_PAGE:

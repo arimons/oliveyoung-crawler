@@ -36,6 +36,8 @@ class BrowserSession:
     headless: bool = field(default_factory=lambda: os.environ.get("BEAUTYSCOPE_SHOW_BROWSER") != "1")
     locale: str = "ko-KR"
     captured: list[CapturedJSON] = field(default_factory=list)
+    # True 면 JSON 이 아닌 HTML 조각 응답(예전 방식 목록 페이지가 jQuery 로 받아오는 것)도 글자로 모은다
+    capture_text: bool = False
 
     def __enter__(self):
         try:
@@ -64,12 +66,15 @@ class BrowserSession:
     def _on_response(self, resp) -> None:
         try:
             ctype = resp.headers.get("content-type", "")
-            if "json" not in ctype:
-                return
             req = resp.request
             if req.resource_type not in ("xhr", "fetch"):
                 return
-            payload = resp.json()
+            if "json" in ctype:
+                payload = resp.json()
+            elif self.capture_text and ("html" in ctype or "text/plain" in ctype):
+                payload = resp.text()[:800000]
+            else:
+                return
             self.captured.append(CapturedJSON(resp.url, req.method, resp.status, req.post_data, payload))
         except Exception:
             pass

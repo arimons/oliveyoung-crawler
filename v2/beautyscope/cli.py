@@ -21,7 +21,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from . import analyze
-from .blocking import BlockedError, DailyCapReached, RateLimitedError, page_title, thin_page_reason
+from .blocking import BlockedError, DailyCapReached, RateLimitedError, is_queue_page, page_title, thin_page_reason
 from .http import Fetcher, FetchSettings
 from .sites import ADAPTERS
 from .store import Store
@@ -118,12 +118,17 @@ def cmd_probe(args) -> int:
             steps.append(row)
             print(f"  [{label}] {name:<10} {row['result']:<12} {row.get('summary', row.get('detail', ''))}",
                   flush=True)
-            return row["result"] in ("ok", "suspect")
+            return row["result"] in ("ok", "suspect", "setup")
 
         def page(url, referer=None):
             r = ad.http.get(url, referer=referer)
             row = {"status": r.status, "bytes": len(r.text), "title": page_title(r.text),
                    "summary": f"HTTP {r.status}, {len(r.text):,} bytes, 제목 '{page_title(r.text)[:40]}'"}
+            if is_queue_page(r.text):
+                # 접속 대기열 안내 페이지: 차단이 아니다. 건너뛰지 않고, 데이터는 다음 단계(랭킹 등)에서 확인
+                row["note"] = "접속 대기열(NetFunnel) 중간 페이지. 차단 아님, 이 페이지엔 데이터 없음"
+                row["summary"] += f" → {row['note']}"
+                return row
             odd = thin_page_reason(r.status, r.text)
             if odd:
                 row["_result"], row["suspect_reason"] = "suspect", odd
@@ -136,6 +141,11 @@ def cmd_probe(args) -> int:
             row = {**response_info(), "products_parsed": len(items),
                    "summary": f"{len(items)}개 상품 읽음" + (f" (첫 상품: {items[0].brand} {items[0].name[:30]})" if items else ""),
                    "first": items[0].to_dict() if items else None}
+            if not items and getattr(ad, "notice", None):
+                # 고장이 아니라 '설정 한 번 필요' (예: 검색 목록 주소를 아직 모름)
+                row["_result"], row["note"] = "setup", ad.notice
+                row["summary"] += f" → 설정 필요: {ad.notice}"
+                return row
             if not items:
                 row["_result"] = "suspect"
                 odd = thin_page_reason(row.get("status", 0), ad.http.last.text if ad.http.last else "")
@@ -147,6 +157,7 @@ def cmd_probe(args) -> int:
         found = {}
 
         def do_search():
+            ad.allow_browser = False   # probe 는 브라우저 없이 요청 몇 번만
             return list_step(lambda: ad.search(args.keyword, limit=5), "검색")
 
         def do_product():
@@ -260,7 +271,18 @@ def cmd_discover(args) -> int:
     if not hasattr(ad, "discover"):
         print("이 사이트는 discover 를 지원하지 않아요.", file=sys.stderr)
         return 1
-    rep = ad.discover(args.target, out_dir=str(Path(args.db).parent))
+    out_dir = str(Path(args.db).parent)
+    if args.search:
+        rep = ad.discover_search(args.search, out_dir=out_dir)
+        print(f"화면에 보인 상품 {rep['products_on_screen']}개")
+        print("검색 목록처럼 보이는 응답:", rep.get("best_search_candidate"))
+        print("보고서:", rep["report_path"])
+        if not args.target:
+            return 0
+    if not args.target:
+        print("상품번호나 --search 키워드를 주세요.", file=sys.stderr)
+        return 1
+    rep = ad.discover(args.target, out_dir=out_dir)
     print("리뷰처럼 보이는 응답:", rep.get("best_review_candidate"))
     print("보고서:", rep["report_path"])
     return 0
@@ -323,7 +345,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("reviews"); p.add_argument("target")
     p.add_argument("--since", help="YYYY-MM-DD 이후 리뷰만"); p.add_argument("--max", type=int, default=300)
     p.set_defaults(func=cmd_reviews)
-    p = sub.add_parser("discover"); p.add_argument("target"); p.set_defaults(func=cmd_discover)
+    p = sub.add_parser("discover"); p.add_argument("target", nargs="?", help="리뷰 주소를 찾을 상품번호")
+    p.add_argument("--search", metavar="KEYWORD", help="검색 목록을 불러오는 주소 찾기 (예: --search 선크림)")
+    p.set_defaults(func=cmd_discover)
     p = sub.add_parser("stats"); p.add_argument("target"); p.set_defaults(func=cmd_stats)
     p = sub.add_parser("export"); p.add_argument("target"); p.add_argument("--out-dir", default="exports")
     p.set_defaults(func=cmd_export)

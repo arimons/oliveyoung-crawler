@@ -77,6 +77,18 @@ python -m beautyscope reviews A000001004778 --since 2026-12-01
 
 `reviews` 는 같은 상품을 다시 돌리면 마지막으로 모은 날짜 이후만 가져옵니다.
 
+## 검색을 브라우저 없이 바꾸는 방법 (한 번만)
+
+올리브영 검색 페이지는 틀만 먼저 보내고, 상품 목록은 페이지가 뜬 뒤 따로 불러와서 채웁니다 (2026-12 확인). 그래서 설정이 없으면 `search` 는 브라우저로 한 번 그려서 읽어요. 목록 주소를 한 번 찾아 두면 그다음부터는 브라우저 없이 됩니다.
+
+```bash
+python -m beautyscope discover --search 선크림
+```
+
+`data/discover_oliveyoung_search.json` 의 `best_search_candidate` 에 목록을 불러온 주소, 방식(GET/POST), 보낸 값이 나옵니다. 그 값을 `beautyscope.json` 의 `oliveyoung.search_api` 에 적어 주세요 (`beautyscope.example.json` 참고). 검색어 자리에는 `{query}`, 건너뛸 개수에는 `{start}`, 한 번에 받을 개수에는 `{size}` 를 넣어요.
+
+랭킹과 상품 상세는 브라우저 없이 바로 읽힙니다. 상세의 평점과 리뷰 수는 페이지가 뜬 뒤 따로 오기 때문에 HTML 만으로는 비어 있고, 리뷰 데이터 주소를 찾으면 함께 채워집니다.
+
 ## 리뷰 수집을 브라우저 없이 바꾸는 방법 (한 번만)
 
 올리브영 리뷰는 페이지가 뜬 뒤 따로 데이터(JSON)를 받아와서 보여 줍니다. 그 데이터 주소를 한 번 찾아 두면 그다음부터는 브라우저 없이 가볍게 모을 수 있어요.

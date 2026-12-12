@@ -8,14 +8,33 @@
     "cooldown_hours": 12.0
   },
   "oliveyoung": {
-    "_설명": "discover 로 리뷰 데이터 주소를 찾으면 아래 review_api 의 이름 앞 밑줄을 지우고 값을 채우세요. 그러면 브라우저 없이 수집합니다.",
+    "_설명": "discover 로 데이터 주소를 찾으면 아래 _review_api / _search_api 의 이름 앞 밑줄을 지우고 값을 채우세요. 그러면 브라우저 없이 수집합니다.",
     "_review_api": {
       "method": "GET",
       "url": "https://www.oliveyoung.co.kr/찾은/주소",
-      "params": {"goodsNo": "{goods_no}", "pageIdx": "{page}", "pageSize": "{size}", "sort": "최신순에 해당하는 값"},
+      "params": {
+        "goodsNo": "{goods_no}",
+        "pageIdx": "{page}",
+        "pageSize": "{size}",
+        "sort": "최신순에 해당하는 값"
+      },
       "first_page": 1,
       "page_size": 20,
       "max_pages": 50
+    },
+    "_search_api": {
+      "method": "POST",
+      "url": "https://www.oliveyoung.co.kr/찾은/검색목록/주소",
+      "data": {
+        "query": "{query}",
+        "startCount": "{start}",
+        "listnum": "{size}",
+        "sort": "RANK/DESC"
+      },
+      "first_page": 1,
+      "page_size": 24,
+      "max_pages": 3,
+      "_메모": "{query}=검색어, {page}=페이지 번호, {start}=건너뛸 개수, {size}=한 번에 받을 개수. 실제 이름은 discover --search 보고서의 post_data 를 따르세요."
     }
   }
 }

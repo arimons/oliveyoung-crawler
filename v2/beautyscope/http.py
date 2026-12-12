@@ -74,7 +74,7 @@ class Fetcher:
         if self.store.requests_today(self.site) >= self.s.daily_cap:
             raise DailyCapReached(f"{self.site}: 오늘 요청 한도 {self.s.daily_cap}회에 도달했어요.")
 
-    def request(self, method: str, url: str, *, params=None, json_body=None, headers=None,
+    def request(self, method: str, url: str, *, params=None, json_body=None, data=None, headers=None,
                 referer: str | None = None, expect_html: bool = True) -> Response:
         hdrs = {"Accept-Language": self.s.accept_language}
         if referer:
@@ -87,7 +87,8 @@ class Fetcher:
             self._guard()
             self._wait_turn()
             t0 = time.monotonic()
-            r = self.session.request(method, url, params=params, json=json_body, headers=hdrs,
+            extra = {"data": data} if data is not None else {}
+            r = self.session.request(method, url, params=params, json=json_body, headers=hdrs, **extra,
                                      timeout=self.s.timeout, allow_redirects=True)
             self._last = time.monotonic()
             self.store.count_request(self.site)

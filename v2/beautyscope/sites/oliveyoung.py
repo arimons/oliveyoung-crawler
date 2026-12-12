@@ -30,6 +30,7 @@ log = logging.getLogger("beautyscope.oliveyoung")
 
 GOODS_RE = re.compile(r"goodsNo=([A-Z]\d{9,15})")
 BARE_ID_RE = re.compile(r"^[A-Z]\d{9,15}$")
+UNIT_PRICE_RE = re.compile(r"\(?\s*[\d.]+\s*[a-zA-Z가-힣]*\s*당\s*[\d,]+\s*원\s*\)?")
 PRICE_RE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d{3,7})\s*원")
 
 
@@ -52,6 +53,45 @@ def _first(d: dict, keys: tuple[str, ...]) -> Any:
         if d.get(k) not in (None, ""):
             return d[k]
     return None
+
+
+def _strings(obj: Any, depth: int = 0):
+    """JSON 안의 모든 글자 값을 꺼낸다 (HTML 조각을 JSON 에 담아 보내는 경우용)."""
+    if depth > 12:
+        return
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _strings(v, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _strings(v, depth + 1)
+
+
+RSC_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)')
+
+
+def rsc_text(html: str) -> str:
+    """새 디자인(Next.js) 페이지가 self.__next_f.push([1,"..."]) 로 심어 둔 데이터를 풀어서 이어 붙인다."""
+    parts = []
+    for m in RSC_PUSH_RE.finditer(html or ""):
+        try:
+            parts.append(json.loads(m.group(1)))
+        except Exception:
+            continue
+    return "".join(parts)
+
+
+def _json_value(text: str, key: str) -> Any:
+    """'"key": 값' 하나를 읽는다 (글자, 숫자, true/false)."""
+    m = re.search(r'"%s"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null)' % re.escape(key), text)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except Exception:
+        return None
 
 
 def _deep_find(obj: Any, keys: tuple[str, ...], depth: int = 0) -> Any:
@@ -104,10 +144,110 @@ class OliveYoung(SiteAdapter):
         return f"{self.base_url}/store/goods/getGoodsDetail.do?goodsNo={goods_no}"
 
     # ── 목록 (검색/랭킹): 서버가 만든 HTML 을 그대로 읽는다 ─────────
+    def search_url(self, keyword: str) -> str:
+        from urllib.parse import quote
+        return f"{self.base_url}/store/search/getSearchMain.do?query={quote(keyword)}&giftYn=N"
+
     def search(self, keyword: str, limit: int = 20) -> list[Product]:
-        r = self.http.get(f"{self.base_url}/store/search/getSearchMain.do",
-                          params={"query": keyword, "giftYn": "N"}, referer=self.base_url + "/store/main/main.do")
-        return self.parse_cards(r.text, category=f"search:{keyword}")[:limit]
+        """키워드 검색.
+
+        2026-12 확인: 검색 페이지(getSearchMain.do)는 틀만 보내고, 상품 목록은 페이지가 뜬 뒤
+        스크립트가 따로 불러와 빈 칸(id="ajaxList")에 채운다. 그래서
+        1) beautyscope.json 에 search_api 가 있으면 그 주소로 바로 받는다 (브라우저 없음, 가장 가벼움)
+        2) 없으면 브라우저로 페이지를 한 번 그려서 읽고, 목록을 불러온 주소를 힌트 파일로 남긴다
+        3) 브라우저도 못 쓰면 빈 목록과 함께 이유를 self.notice 에 남긴다
+        """
+        self.notice = None
+        cat = f"search:{keyword}"
+        api = self.config.get("search_api")
+        if api:
+            return self._search_http(keyword, api, limit, cat)
+        r = self.http.get(self.search_url(keyword), referer=self.base_url + "/store/main/main.do")
+        items = self.parse_cards(r.text, category=cat)
+        if items:
+            return items[:limit]
+        if not self.results_load_later(r.text):
+            return []
+        if not self.allow_browser:
+            self.notice = ("검색 결과는 페이지가 뜬 뒤 따로 불러와져요. `discover --search 선크림` 으로 그 주소를 찾아 "
+                           "beautyscope.json 의 oliveyoung.search_api 에 적거나, 브라우저 사용을 허용하세요.")
+            log.warning(self.notice)
+            return []
+        return self._search_browser(keyword, limit, cat)
+
+    @staticmethod
+    def results_load_later(html: str) -> bool:
+        """목록 칸이 비어 있고 나중에 채워지는 페이지인지 (검색 페이지의 id="ajaxList")."""
+        return bool(re.search(r'id=["\']ajaxList["\'][^>]*>\s*</div>', html or ""))
+
+    def _search_http(self, keyword: str, api: dict, limit: int, cat: str) -> list[Product]:
+        out: list[Product] = []
+        seen: set[str] = set()
+        method = api.get("method", "GET").upper()
+        size = int(api.get("page_size", 24))
+        page = int(api.get("first_page", 1))
+        for _ in range(int(api.get("max_pages", 5))):
+            vals = {"query": keyword, "page": page, "size": size,
+                    "start": (page - int(api.get("first_page", 1))) * size}
+            r = self.http.request(method, _fill(api["url"], vals), params=_fill(api.get("params"), vals),
+                                  data=_fill(api.get("data"), vals) if method != "GET" else None,
+                                  json_body=_fill(api.get("body"), vals) if method != "GET" else None,
+                                  headers=api.get("headers"), referer=self.search_url(keyword),
+                                  expect_html=False)
+            batch = [p for p in self.products_from_response(r.text, cat) if p.product_id not in seen]
+            if not batch:
+                break
+            for p in batch:
+                seen.add(p.product_id)
+                out.append(p)
+            if len(out) >= limit:
+                break
+            page += 1
+        return out[:limit]
+
+    def products_from_response(self, text: str, category: str = "") -> list[Product]:
+        """목록 응답 하나에서 상품 읽기: HTML 조각이면 카드로, JSON 이면 안쪽 상품/HTML 조각을 찾아서."""
+        t = (text or "").lstrip()
+        if t.startswith(("{", "[")):
+            try:
+                obj = json.loads(t)
+            except Exception:
+                obj = None
+            if obj is not None:
+                items = self._products_from_obj(obj, category)
+                if items:
+                    return items
+                frags = [v for v in _strings(obj) if "goodsNo" in v or "goodsno" in v.lower()]
+                return self.parse_cards("\n".join(frags), category) if frags else []
+        return self.parse_cards(text, category)
+
+    def _search_browser(self, keyword: str, limit: int, cat: str) -> list[Product]:
+        from ..browser import BrowserSession
+        log.info("검색 결과가 나중에 채워지는 페이지라 브라우저로 한 번 그려서 읽습니다.")
+        with BrowserSession(capture_text=True) as b:
+            self.store.count_request(self.site)
+            b.goto(self.search_url(keyword), wait=4)
+            try:
+                b.page.wait_for_selector("#ajaxList li, #ajaxList [data-ref-goodsno]", timeout=10000)
+            except Exception:
+                pass
+            b.check_blocked()
+            items = self.parse_cards(b.rendered_html(), category=cat)
+            hint = self._best_list_call(b.captured, cat)
+        if hint:
+            path = Path(self.store.path).parent / "oliveyoung_search_api_hint.json"
+            path.write_text(json.dumps({"keyword": keyword, **hint}, ensure_ascii=False, indent=2), encoding="utf-8")
+            log.info("검색 목록을 불러온 주소 후보를 %s 에 남겼어요. 확인 후 search_api 에 옮기면 다음부터 브라우저 없이 검색돼요.", path)
+        return items[:limit]
+
+    def _best_list_call(self, captured, cat: str) -> Optional[dict]:
+        best, best_n = None, 0
+        for c in captured:
+            text = c.payload if isinstance(c.payload, str) else json.dumps(c.payload, ensure_ascii=False)
+            n = len(self.products_from_response(text, cat))
+            if n > best_n:
+                best, best_n = {"method": c.method, "url": c.url, "post_data": c.post_data, "products": n}, n
+        return best
 
     def ranking(self, limit: int = 20) -> list[Product]:
         r = self.http.get(f"{self.base_url}/store/main/getBestList.do", referer=self.base_url + "/store/main/main.do")
@@ -199,25 +339,17 @@ class OliveYoung(SiteAdapter):
             )
             order.append(gid)
 
-        def walk(obj: Any, depth: int = 0) -> None:
-            if depth > 15:
-                return
-            if isinstance(obj, dict):
-                if "goodsNo" in obj or "goodsNumber" in obj:
-                    add(obj)
-                for v in obj.values():
-                    walk(v, depth + 1)
-            elif isinstance(obj, list):
-                for v in obj:
-                    walk(v, depth + 1)
-
         for sc in soup.find_all("script"):
             body = (sc.string or "").strip()
             if sc.get("id") == "__NEXT_DATA__" or "json" in (sc.get("type") or ""):
                 try:
-                    walk(json.loads(body))
+                    obj = json.loads(body)
                 except Exception:
-                    pass
+                    continue
+                for p in self._products_from_obj(obj, category):
+                    if p.product_id not in found:
+                        found[p.product_id] = p
+                        order.append(p.product_id)
         if found:
             return [found[g] for g in order]
 
@@ -235,6 +367,34 @@ class OliveYoung(SiteAdapter):
                     d[k] = km.group(2) if km.group(2) is not None else km.group(1)
             add(d)
         return [found[g] for g in order]
+
+    def _products_from_obj(self, obj: Any, category: str = "") -> list[Product]:
+        """JSON 안에서 상품번호와 이름을 함께 가진 덩어리를 모두 찾아 상품으로 만든다."""
+        found: dict[str, Product] = {}
+
+        def walk(o: Any, depth: int = 0) -> None:
+            if depth > 15:
+                return
+            if isinstance(o, dict):
+                gid = str(o.get("goodsNo") or o.get("goodsNumber") or "")
+                name = _first(o, NAME_KEYS)
+                if BARE_ID_RE.match(gid) and name and gid not in found:
+                    price = _int(_first(o, PRICE_KEYS))
+                    org = _int(_first(o, LIST_PRICE_KEYS))
+                    found[gid] = Product(
+                        site=self.site, product_id=gid, url=self.product_url(gid), name=str(name),
+                        brand=str(_first(o, BRAND_KEYS) or ""), price=price,
+                        list_price=org if org and org != price else None, currency="KRW",
+                        image_url=str(_first(o, IMAGE_KEYS) or ""), category=category,
+                    )
+                for v in o.values():
+                    walk(v, depth + 1)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v, depth + 1)
+
+        walk(obj)
+        return list(found.values())
 
     # ── 상품 상세 ──────────────────────────────────────
     def product(self, product_id: str) -> Product:
@@ -261,6 +421,33 @@ class OliveYoung(SiteAdapter):
         def meta(prop: str) -> str:
             t = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
             return (t.get("content") or "").strip() if t else ""
+
+        # 0) 새 디자인 상세 페이지의 화면 칸 표시(data-qa-name). 2026-12 확인, 클래스 이름과 달리 잘 안 바뀐다
+        def qa(name: str) -> str:
+            t = soup.select_one(f'[data-qa-name="{name}"]')
+            return t.get_text(" ", strip=True) if t else ""
+
+        p.name = qa("text-product-title")
+        p.price = _int(qa("text-product-discount-price"))
+        org = _int(qa("text-product-original-price"))
+        if org and org != p.price:
+            p.list_price = org
+
+        # 0-1) 같은 페이지에 심어 둔 상품 데이터(self.__next_f). 여기서는 salePrice 가 '정가', finalPrice 가 '판매가'
+        rsc = rsc_text(html)
+        at = rsc.find(f'"goodsNumber":"{gid}"')
+        if at >= 0:
+            win = rsc[max(0, at - 3000): at + 15000]
+            p.name = p.name or str(_json_value(win, "goodsName") or "")
+            p.brand = p.brand or str(_json_value(win, "onlineBrandName") or "")
+            final = _int(_json_value(win, "finalPrice"))
+            sale = _int(_json_value(win, "salePrice"))
+            p.price = p.price or final or sale
+            if p.list_price is None and sale and p.price and sale > p.price:
+                p.list_price = sale
+            cats = [_json_value(win, k) for k in ("upperCategoryName", "middleCategoryName", "lowerCategoryName")]
+            if any(cats):
+                p.category = " > ".join(str(c) for c in cats if c)
 
         # 1) JSON-LD (검색엔진용 표준 상품 데이터) 가 있으면 가장 믿을 만하다
         for s in soup.find_all("script", type="application/ld+json"):
@@ -322,13 +509,16 @@ class OliveYoung(SiteAdapter):
                 if area is not None and len(PRICE_RE.findall(area.get_text(" ", strip=True))) >= 1:
                     break
                 area = area.find_parent() if area is not None else None
-            prices = [_int(x) for x in PRICE_RE.findall(area.get_text(" ", strip=True))] if area is not None else []
+            area_text = area.get_text(" ", strip=True) if area is not None else ""
+            area_text = UNIT_PRICE_RE.sub(" ", area_text)   # "(10ml당 3,390원)" 같은 단위 가격은 빼고
+            prices = [_int(x) for x in PRICE_RE.findall(area_text)]
             prices = [x for x in prices if x]
             if prices:
                 p.price = min(prices)
                 p.list_price = max(prices) if max(prices) != min(prices) else None
-        crumbs = [a.get_text(strip=True) for a in soup.select("main a[href*='dispCatNo'], .loc_history a")]
-        p.category = " > ".join(dict.fromkeys(c for c in crumbs if c))[:200]
+        if not p.category:
+            crumbs = [a.get_text(strip=True) for a in soup.select("main a[href*='dispCatNo'], .loc_history a")]
+            p.category = " > ".join(dict.fromkeys(c for c in crumbs if c))[:200]
         return p
 
     # ── 리뷰 ──────────────────────────────────────────
@@ -427,6 +617,37 @@ class OliveYoung(SiteAdapter):
                  "다음부터 브라우저 없이 수집돼요.", path)
 
     # ── 데이터 주소 찾기 ───────────────────────────────
+    def discover_search(self, keyword: str, out_dir: str = "data") -> dict:
+        """검색 페이지를 브라우저로 한 번 열고, 상품 목록을 불러오는 주소를 찾아 보고서로 남긴다."""
+        from ..browser import BrowserSession
+        report: dict = {"keyword": keyword, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"), "responses": []}
+        cat = f"search:{keyword}"
+        with BrowserSession(capture_text=True) as b:
+            self.store.count_request(self.site)
+            b.goto(self.search_url(keyword), wait=4)
+            try:
+                b.page.wait_for_selector("#ajaxList li, #ajaxList [data-ref-goodsno]", timeout=10000)
+            except Exception:
+                pass
+            b.check_blocked()
+            report["products_on_screen"] = len(self.parse_cards(b.rendered_html(), cat))
+            for c in b.captured:
+                text = c.payload if isinstance(c.payload, str) else json.dumps(c.payload, ensure_ascii=False)
+                items = self.products_from_response(text, cat)
+                report["responses"].append({
+                    "method": c.method, "status": c.status, "url": c.url, "post_data": c.post_data,
+                    "kind": "html" if isinstance(c.payload, str) else "json", "bytes": len(text),
+                    "products": len(items), "first_product": items[0].name[:40] if items else None,
+                })
+        report["responses"].sort(key=lambda x: -x["products"])
+        best = next((x for x in report["responses"] if x["products"]), None)
+        report["best_search_candidate"] = {k: best[k] for k in ("method", "url", "post_data")} if best else None
+        out = Path(out_dir) / "discover_oliveyoung_search.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        report["report_path"] = str(out)
+        return report
+
     def discover(self, product_id: str, out_dir: str = "data") -> dict:
         """상품 페이지와 리뷰 탭을 열고, 페이지가 받아오는 JSON 주소를 전부 기록한다."""
         from ..browser import BrowserSession
