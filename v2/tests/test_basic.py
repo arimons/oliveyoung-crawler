@@ -1,0 +1,219 @@
+"""가짜 응답으로 확인하는 테스트 (인터넷 접속 없이). 실행: python -m unittest -v"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from beautyscope.blocking import BlockedError, DailyCapReached, RateLimitedError, looks_like_challenge
+from beautyscope.http import Fetcher, FetchSettings
+from beautyscope.jsonscan import extract_reviews, normalize_date
+from beautyscope.models import Review
+from beautyscope.sites.oliveyoung import OliveYoung
+from beautyscope.store import Store
+
+
+class FakeResp:
+    def __init__(self, status=200, text="", url="https://x/"):
+        self.status_code, self.text, self.url, self.headers = status, text, url, {}
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def request(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        return self.responses.pop(0)
+
+
+FAST = dict(min_interval=0, jitter=0, backoff_base=0.01)
+
+
+def tmp_store():
+    d = tempfile.mkdtemp()
+    return Store(Path(d) / "t.db")
+
+
+class FetcherTests(unittest.TestCase):
+    def test_ok_and_count(self):
+        st = tmp_store()
+        f = Fetcher("s", st, FetchSettings(**FAST), session=FakeSession([FakeResp(200, "<html>ok</html>")]))
+        r = f.get("https://x/")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(st.requests_today("s"), 1)
+
+    def test_daily_cap(self):
+        st = tmp_store()
+        f = Fetcher("s", st, FetchSettings(daily_cap=2, **FAST),
+                    session=FakeSession([FakeResp(200, "a"), FakeResp(200, "b"), FakeResp(200, "c")]))
+        f.get("https://x/"); f.get("https://x/")
+        with self.assertRaises(DailyCapReached):
+            f.get("https://x/")
+
+    def test_429_backoff_then_success(self):
+        st = tmp_store()
+        sess = FakeSession([FakeResp(429, "slow down"), FakeResp(200, "fine")])
+        f = Fetcher("s", st, FetchSettings(**FAST), session=sess)
+        self.assertEqual(f.get("https://x/").text, "fine")
+        self.assertEqual(len(sess.calls), 2)
+
+    def test_429_gives_up(self):
+        st = tmp_store()
+        f = Fetcher("s", st, FetchSettings(max_retries=1, **FAST),
+                    session=FakeSession([FakeResp(429, "x"), FakeResp(429, "x")]))
+        with self.assertRaises(RateLimitedError):
+            f.get("https://x/")
+
+    def test_challenge_sets_cooldown_and_blocks_next(self):
+        st = tmp_store()
+        page = "<html><title>Just a moment...</title><div id='cf-challenge'></div></html>"
+        sess = FakeSession([FakeResp(403, page), FakeResp(200, "never")])
+        f = Fetcher("s", st, FetchSettings(**FAST), session=sess)
+        with self.assertRaises(BlockedError):
+            f.get("https://x/")
+        self.assertIsNotNone(st.cooldown("s"))
+        with self.assertRaises(BlockedError):   # 쉬는 중이라 요청 자체를 보내지 않음
+            f.get("https://x/")
+        self.assertEqual(len(sess.calls), 1)
+
+    def test_weak_marker_on_big_page_is_not_block(self):
+        big = "<html>" + ("상품 " * 10000) + "<div class='g-recaptcha'></div></html>"
+        self.assertIsNone(looks_like_challenge(200, big))
+        self.assertIsNotNone(looks_like_challenge(200, "<html><div class='g-recaptcha'></div></html>"))
+
+
+class StoreTests(unittest.TestCase):
+    def test_review_dedupe(self):
+        st = tmp_store()
+        rv = [Review(site="s", product_id="p", review_id="1", text="좋아요", date="2026-12-01"),
+              Review(site="s", product_id="p", review_id="2", text="별로", date="2026-12-02")]
+        self.assertEqual(st.add_reviews(rv), 2)
+        self.assertEqual(st.add_reviews(rv), 0)
+        self.assertEqual(st.latest_review_date("s", "p"), "2026-12-02")
+
+
+class JsonScanTests(unittest.TestCase):
+    def test_extract_nested(self):
+        payload = {"status": "SUCCESS", "data": {"totalCount": 3, "list": [
+            {"reviewId": 11, "content": "촉촉하고 좋아요 재구매 의사 있어요", "createdDateTime": "2026.12.12",
+             "reviewScore": 5, "memberNickName": "abc", "goodsOptionName": "50ml", "recommendCount": 3,
+             "profileDto": {"skinType": "건성", "skinTone": "쿨톤"}},
+            {"reviewId": 12, "content": "향이 너무 강해서 아쉬웠어요", "createdDateTime": "2026.12.10",
+             "reviewScore": 2},
+        ]}}
+        revs = extract_reviews("oliveyoung", "A1", payload)
+        self.assertEqual(len(revs), 2)
+        self.assertEqual(revs[0].date, "2026-12-12")
+        self.assertEqual(revs[0].rating, 5)
+        self.assertEqual(revs[1].review_id, "12")
+
+    def test_dates(self):
+        self.assertEqual(normalize_date("2026.12.01"), "2026-12-01")
+        self.assertEqual(normalize_date(1765497600000)[:4], "2025")
+
+
+SEARCH_HTML = """
+<ul class="cate_prd_list">
+ <li><div class="prd_info">
+   <a href="https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=A000000184228&dispCatNo=1"
+      class="prd_thumb" data-ref-goodsno="A000000184228"><img src="https://img/1.jpg"></a>
+   <div class="prd_name"><a href="#"><span class="tx_brand">라운드랩</span><p class="tx_name">자작나무 수분 선크림 50ml</p></a></div>
+   <p class="prd_price"><span class="tx_org"><span class="tx_num">25,000</span>원</span>
+      <span class="tx_cur"><span class="tx_num">17,900</span>원</span></p>
+ </div></li>
+ <li><div class="prd_info">
+   <a href="/store/goods/getGoodsDetail.do?goodsNo=A000000999999"><img src="https://img/2.jpg"></a>
+   <span class="tx_brand">아누아</span><p class="tx_name">어성초 선크림</p>
+   <span class="tx_cur"><span class="tx_num">19,000</span>원</span>
+ </div></li>
+</ul>"""
+
+DETAIL_RENDERED = """<html><head><title>바이오힐 보 프로바이오덤 크림 | 올리브영</title></head><body><main>
+<nav><a href="/store/display/getMCategoryList.do?dispCatNo=100">스킨케어</a><a href="?dispCatNo=101">크림</a></nav>
+<div><h3>[NEW] 바이오힐 보 프로바이오덤 크림 50ml</h3><div><span>33,000원</span><strong>25,400 원</strong></div></div>
+<div>평점 4.9 리뷰 51,037건</div></main></body></html>"""
+
+
+class OliveYoungParseTests(unittest.TestCase):
+    def setUp(self):
+        st = tmp_store()
+        self.oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=FakeSession([])), st)
+
+    def test_parse_id(self):
+        self.assertEqual(self.oy.parse_id("https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=A000001004778&t=1"), "A000001004778")
+        self.assertEqual(self.oy.parse_id("A000001004778"), "A000001004778")
+
+    def test_cards(self):
+        items = self.oy.parse_cards(SEARCH_HTML)
+        self.assertEqual([p.product_id for p in items], ["A000000184228", "A000000999999"])
+        self.assertEqual(items[0].brand, "라운드랩")
+        self.assertEqual(items[0].price, 17900)
+        self.assertEqual(items[0].list_price, 25000)
+        self.assertEqual(items[1].price, 19000)
+
+    def test_detail_rendered(self):
+        p = self.oy.parse_product("A000001004778", DETAIL_RENDERED)
+        self.assertIn("프로바이오덤", p.name)
+        self.assertEqual(p.price, 25400)
+        self.assertEqual(p.list_price, 33000)
+        self.assertEqual(p.rating, 4.9)
+        self.assertEqual(p.review_count, 51037)
+
+    def test_detail_jsonld(self):
+        html = '<script type="application/ld+json">' + json.dumps({"@type": "Product", "name": "테스트 크림",
+               "brand": {"name": "브랜드"}, "offers": {"price": "12000"},
+               "aggregateRating": {"ratingValue": "4.7", "reviewCount": "120"}}) + "</script>"
+        p = self.oy.parse_product("A1", html)
+        self.assertEqual((p.name, p.brand, p.price, p.rating, p.review_count), ("테스트 크림", "브랜드", 12000, 4.7, 120))
+
+    def test_reviews_via_config_api(self):
+        st = tmp_store()
+        pages = [
+            json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                                            "createdDateTime": f"2026.12.{12 - i:02d}", "reviewScore": 5}
+                                           for i in range(0, 3)]}}),
+            json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                                            "createdDateTime": f"2026.12.{12 - i:02d}", "reviewScore": 4}
+                                           for i in range(3, 6)]}}),
+        ]
+        sess = FakeSession([FakeResp(200, t) for t in pages])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st,
+                        {"review_api": {"url": "https://api/review/{goods_no}", "params": {"page": "{page}", "size": "{size}"},
+                                        "page_size": 3}})
+        revs = oy.reviews("A000000000001", since="2026-12-08")
+        self.assertEqual([r.date for r in revs], ["2026-12-12", "2026-12-11", "2026-12-10", "2026-12-09", "2026-12-08"])
+        self.assertEqual(sess.calls[1][2]["params"], {"page": "2", "size": "3"})
+
+
+class CliTests(unittest.TestCase):
+    def test_probe_with_fake_site(self):
+        from beautyscope import cli
+        pages = [FakeResp(200, "<html>" + "main " * 5000 + "</html>"),
+                 FakeResp(200, "<html>" + "best " * 5000 + "</html>"),
+                 FakeResp(200, SEARCH_HTML),
+                 FakeResp(200, DETAIL_RENDERED)]
+        sess = FakeSession(pages)
+        d = tempfile.mkdtemp()
+        real = cli.make_adapter
+        with mock.patch.object(cli, "make_adapter", lambda a, s=None, session=None: real(a, FetchSettings(**FAST), sess)):
+            code = cli.main(["--db", f"{d}/t.db", "--config", f"{d}/none.json", "probe", "--out", f"{d}/r.json"])
+        rep = json.loads(Path(f"{d}/r.json").read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(rep["verdict"], "ok")
+        self.assertEqual(rep["modes"]["chrome"]["steps"][3]["product"]["price"], 25400)
+
+    def test_probe_stops_on_challenge(self):
+        from beautyscope import cli
+        sess = FakeSession([FakeResp(403, "<title>Just a moment...</title>"), FakeResp(200, "never")])
+        d = tempfile.mkdtemp()
+        real = cli.make_adapter
+        with mock.patch.object(cli, "make_adapter", lambda a, s=None, session=None: real(a, FetchSettings(**FAST), sess)):
+            code = cli.main(["--db", f"{d}/t.db", "--config", f"{d}/none.json", "probe", "--out", f"{d}/r.json"])
+        self.assertEqual(code, 2)
+        self.assertEqual(len(sess.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

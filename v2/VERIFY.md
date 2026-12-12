@@ -1,0 +1,28 @@
+# 실제 사이트 검증 목록 (2026-12-12 작성)
+
+이 코드는 가짜 응답 테스트 16개만 통과한 상태예요. 만든 세션에서는 www.oliveyoung.co.kr 접속이 네트워크 설정으로 거절돼서, 실제 사이트에서는 아직 한 번도 돌려 보지 못했어요. 아래를 순서대로, 소량으로 확인해 주세요. 봇 확인 화면이 나오면 풀지 말고 멈춥니다.
+
+준비
+- pip install -r requirements.txt, 그리고 python -m unittest discover -s tests -t . 가 통과하는지
+- 검증용 DB 는 따로: --db data/verify.db
+
+1. 차단 여부: python -m beautyscope --db data/verify.db probe --compare
+   - 결과 ok 인지, 각 단계 HTTP 상태와 바이트 수
+   - 크롬 흉내(chrome)와 평범한 접속(plain) 차이가 있는지
+2. 검색: search 선크림 --limit 5
+   - 상품번호, 브랜드, 이름, 판매가, 정가가 화면과 맞는지 (카드 HTML 의 .tx_brand/.tx_name/.tx_cur/.tx_org 가 아직 맞는지)
+3. 랭킹: ranking --limit 5 (같은 항목 확인)
+4. 상품 상세: product A000001004778 --no-browser 먼저, 이름/가격/평점/리뷰 수를 HTML 만으로 읽는지
+   - 못 읽으면 어떤 칸이 비는지, 페이지 HTML 에 JSON-LD 나 __NEXT_DATA__ 가 있는지 확인해서 parse_product 보완
+5. 리뷰 데이터 주소: Playwright 설치 후 discover A000001004778
+   - best_review_candidate 의 주소, 방식(GET/POST), 페이지 번호/크기/정렬 파라미터 이름
+   - 그 값으로 beautyscope.json 의 oliveyoung.review_api 채우기
+6. 리뷰(브라우저 없이): reviews A000001004778 --max 40 --no-browser
+   - 최신순인지, 날짜/별점/본문/피부 정보가 제대로 들어오는지, 두 번째 실행에서 새로 저장 0개인지
+7. 분석: stats, export 결과 확인
+8. 요청 수: cooldown 으로 오늘 요청 수가 예상과 맞는지
+
+모르는 것 / 의심 지점
+- 리뷰 JSON 구조는 추정 규칙(jsonscan.py)으로 읽음. 실제 키 이름이 다르면 jsonscan.py 의 키 목록에 추가
+- 상세 페이지는 새 디자인이라 HTML 만으로 가격을 못 읽을 수 있음 (그 경우 브라우저 대체가 동작)
+- 검색 카드 클래스 이름은 예전 레포 기준
