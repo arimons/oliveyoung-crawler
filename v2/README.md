@@ -55,14 +55,15 @@ python -m beautyscope --show-browser discover A000001004778
 python -m beautyscope probe
 ```
 
-메인, 랭킹, 검색("선크림"), 상품 상세 1개, 이렇게 4번만 5초 이상 간격으로 요청합니다. 결과는 화면과 `data/probe_report.json` 에 남아요.
+메인, 랭킹, 검색("선크림"), 상품 상세 1개, 이렇게 4번만 5초 이상 간격으로 요청합니다. 랭킹과 검색은 실제로 상품을 몇 개 읽었는지와 첫 상품을 보여 줘요. 결과는 화면과 `data/probe_report.json` 에 남아요.
 
 - `결과: ok` 이면 수집을 시작해도 됩니다.
+- `suspect` 이면 차단 화면은 아니지만 정상 페이지로 보이지 않는 응답이 있었어요 (너무 작은 페이지, 상품 0개 등). 보고서의 `suspect_reason` 을 보고, `--save-raw` 로 다시 돌려 받은 HTML 을 확인하세요.
 - `blocked` 이면 이 서버에서는 수집하지 마세요.
 - `rate_limited` 이면 간격을 늘려 나중에 다시 확인하세요.
 - `error` 이면 서버의 외부 접속(프록시, 방화벽) 설정을 먼저 확인하세요.
 
-옵션: `--compare` (크롬 흉내 없는 평범한 접속과 비교), `--browser` (화면 없는 브라우저로도 한 번 확인), `--keyword 토너`, `--product A000000184228`.
+옵션: `--compare` (크롬 흉내 없는 평범한 접속과 비교), `--browser` (화면 없는 브라우저로도 한 번 확인), `--keyword 토너`, `--product A000000184228`, `--save-raw` (각 단계에서 받은 HTML 을 `data/probe_raw/` 에 저장, 원인 확인용).
 
 ## 2단계: 수집
 

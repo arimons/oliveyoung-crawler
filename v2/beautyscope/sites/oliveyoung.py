@@ -40,6 +40,20 @@ def _int(s: Any) -> Optional[int]:
     return int(m.group().replace(",", "")) if m else None
 
 
+NAME_KEYS = ("goodsName", "goodsNm", "productName", "prdtName")
+BRAND_KEYS = ("brandName", "brandNm", "onlineBrandName", "onlBrndNm")
+PRICE_KEYS = ("finalPrice", "salePrice", "salePrc", "finalPrc", "price")
+LIST_PRICE_KEYS = ("normalPrice", "orgPrice", "originalPrice", "normPrc")
+IMAGE_KEYS = ("imageUrl", "imgUrl", "thumbnailUrl", "goodsImage")
+
+
+def _first(d: dict, keys: tuple[str, ...]) -> Any:
+    for k in keys:
+        if d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
 def _deep_find(obj: Any, keys: tuple[str, ...], depth: int = 0) -> Any:
     if depth > 12:
         return None
@@ -100,11 +114,31 @@ class OliveYoung(SiteAdapter):
         return self.parse_cards(r.text, category="ranking")[:limit]
 
     def parse_cards(self, html: str, category: str = "") -> list[Product]:
+        """목록 HTML 에서 상품 카드를 읽는다. 카드가 안 보이면 페이지에 심어 둔 JSON 에서 찾는다."""
+        items = self._parse_card_html(html, category)
+        if not items:
+            items = self._parse_embedded_products(html, category)
+            if items:
+                log.info("카드 HTML 대신 페이지 안 JSON 에서 상품 %d개를 읽었어요.", len(items))
+        return items
+
+    def _parse_card_html(self, html: str, category: str) -> list[Product]:
         soup = BeautifulSoup(html, "html.parser")
         seen: dict[str, Product] = {}
         order: list[str] = []
-        for a in soup.select("a[href*='goodsNo='], a[data-ref-goodsno]"):
-            gid = a.get("data-ref-goodsno") or (GOODS_RE.search(a.get("href", "")) or [None, None])[1]
+        # 링크 주소(goodsNo=) 또는 data-ref-goodsno / data-goodsno / data-goods-no 속성을 가진 요소
+        sel = ("a[href*='goodsNo='], [data-ref-goodsno], [data-goodsno], [data-goods-no], "
+               "[data-ref-goodsNo], [data-goodsNo]")
+        for a in soup.select(sel):
+            gid = None
+            for attr in ("data-ref-goodsno", "data-goodsno", "data-goods-no"):
+                v = a.get(attr)
+                if v and BARE_ID_RE.match(v.strip()):
+                    gid = v.strip()
+                    break
+            if not gid:
+                m = GOODS_RE.search(a.get("href", "") or "")
+                gid = m.group(1) if m else None
             if not gid:
                 continue
             box = a.find_parent("li") or a.find_parent(class_=re.compile("prd_info")) or a.parent
@@ -137,6 +171,70 @@ class OliveYoung(SiteAdapter):
             )
             order.append(gid)
         return [seen[g] for g in order]
+
+    def _parse_embedded_products(self, html: str, category: str) -> list[Product]:
+        """새 디자인 페이지처럼 상품 목록이 HTML 카드가 아니라 스크립트 속 JSON 으로 오는 경우.
+
+        __NEXT_DATA__ 같은 JSON 블록을 먼저 보고, 없으면 글자 그대로 "goodsNo":"A000..." 주변을 읽는다.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        found: dict[str, Product] = {}
+        order: list[str] = []
+
+        def add(d: dict) -> None:
+            gid = str(d.get("goodsNo") or d.get("goodsNumber") or "")
+            if not BARE_ID_RE.match(gid) or gid in found:
+                return
+            name = str(_first(d, NAME_KEYS) or "")
+            if not name:
+                return
+            price = _int(_first(d, PRICE_KEYS))
+            org = _int(_first(d, LIST_PRICE_KEYS))
+            img = _first(d, IMAGE_KEYS)
+            found[gid] = Product(
+                site=self.site, product_id=gid, url=self.product_url(gid), name=name,
+                brand=str(_first(d, BRAND_KEYS) or ""), price=price,
+                list_price=org if org and org != price else None, currency="KRW",
+                image_url=str(img or ""), category=category,
+            )
+            order.append(gid)
+
+        def walk(obj: Any, depth: int = 0) -> None:
+            if depth > 15:
+                return
+            if isinstance(obj, dict):
+                if "goodsNo" in obj or "goodsNumber" in obj:
+                    add(obj)
+                for v in obj.values():
+                    walk(v, depth + 1)
+            elif isinstance(obj, list):
+                for v in obj:
+                    walk(v, depth + 1)
+
+        for sc in soup.find_all("script"):
+            body = (sc.string or "").strip()
+            if sc.get("id") == "__NEXT_DATA__" or "json" in (sc.get("type") or ""):
+                try:
+                    walk(json.loads(body))
+                except Exception:
+                    pass
+        if found:
+            return [found[g] for g in order]
+
+        # 마지막 수단: 스크립트 글자 속 "goodsNo":"A..." 와 그 뒤 몇 백 글자에서 이름/가격 찾기
+        raw = html.replace('\\"', '"')
+        for m in re.finditer(r'"goods(?:No|Number)"\s*:\s*"([A-Z]\d{9,15})"', raw):
+            gid = m.group(1)
+            if gid in found:
+                continue
+            window = raw[max(0, m.start() - 600): m.end() + 1200]
+            d: dict = {"goodsNo": gid}
+            for k in NAME_KEYS + BRAND_KEYS + PRICE_KEYS + LIST_PRICE_KEYS + IMAGE_KEYS:
+                km = re.search(r'"%s"\s*:\s*("((?:[^"\\]|\\.)*)"|\d+)' % re.escape(k), window)
+                if km and k not in d:
+                    d[k] = km.group(2) if km.group(2) is not None else km.group(1)
+            add(d)
+        return [found[g] for g in order]
 
     # ── 상품 상세 ──────────────────────────────────────
     def product(self, product_id: str) -> Product:

@@ -21,7 +21,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from . import analyze
-from .blocking import BlockedError, DailyCapReached, RateLimitedError
+from .blocking import BlockedError, DailyCapReached, RateLimitedError, page_title, thin_page_reason
 from .http import Fetcher, FetchSettings
 from .sites import ADAPTERS
 from .store import Store
@@ -72,13 +72,34 @@ def cmd_probe(args) -> int:
         steps, verdict = [], "ok"
         base = ad.base_url
 
+        def save_raw(name):
+            if not args.save_raw or ad.http.last is None:
+                return None
+            raw_dir = Path(args.raw_dir)
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            path = raw_dir / f"{label}_{name}.html"
+            path.write_text(ad.http.last.text, encoding="utf-8")
+            return str(path)
+
+        def response_info():
+            r = ad.http.last
+            if r is None:
+                return {}
+            info = {"status": r.status, "bytes": len(r.text), "title": page_title(r.text)}
+            if r.url:
+                info["url"] = r.url
+            return info
+
         def step(name, fn):
             nonlocal verdict
             t0 = time.monotonic()
             row = {"step": name}
+            ad.http.last = None
             try:
                 row.update(fn() or {})
-                row["result"] = "ok"
+                row["result"] = row.pop("_result", "ok")
+                if row["result"] == "suspect" and verdict == "ok":
+                    verdict = "suspect"
             except BlockedError as e:
                 row["result"], verdict = "blocked", "blocked"
                 row["detail"] = str(e)
@@ -90,45 +111,68 @@ def cmd_probe(args) -> int:
                 row["detail"] = f"{type(e).__name__}: {e}"[:300]
                 if verdict == "ok":
                     verdict = "error"
+            raw = save_raw(name)
+            if raw:
+                row["raw_file"] = raw
             row["seconds"] = round(time.monotonic() - t0, 1)
             steps.append(row)
             print(f"  [{label}] {name:<10} {row['result']:<12} {row.get('summary', row.get('detail', ''))}",
                   flush=True)
-            return row["result"] == "ok"
+            return row["result"] in ("ok", "suspect")
 
         def page(url, referer=None):
             r = ad.http.get(url, referer=referer)
-            return {"status": r.status, "bytes": len(r.text), "summary": f"HTTP {r.status}, {len(r.text):,} bytes"}
+            row = {"status": r.status, "bytes": len(r.text), "title": page_title(r.text),
+                   "summary": f"HTTP {r.status}, {len(r.text):,} bytes, 제목 '{page_title(r.text)[:40]}'"}
+            odd = thin_page_reason(r.status, r.text)
+            if odd:
+                row["_result"], row["suspect_reason"] = "suspect", odd
+                row["summary"] += f" → 확인 필요: {odd}"
+            return row
+
+        def list_step(fetch_items, what):
+            items = fetch_items()
+            found["items"] = found.get("items") or items
+            row = {**response_info(), "products_parsed": len(items),
+                   "summary": f"{len(items)}개 상품 읽음" + (f" (첫 상품: {items[0].brand} {items[0].name[:30]})" if items else ""),
+                   "first": items[0].to_dict() if items else None}
+            if not items:
+                row["_result"] = "suspect"
+                odd = thin_page_reason(row.get("status", 0), ad.http.last.text if ad.http.last else "")
+                row["suspect_reason"] = (f"{what} 페이지는 받았지만 상품을 못 읽음"
+                                         + (f" ({odd})" if odd else f" ({row.get('bytes', 0):,} bytes, 제목 '{row.get('title', '')[:40]}')"))
+                row["summary"] += f" → 확인 필요: {row['suspect_reason']}"
+            return row
 
         found = {}
 
         def do_search():
-            items = ad.search(args.keyword, limit=5)
-            found["items"] = items
-            return {"products_parsed": len(items),
-                    "summary": f"{len(items)}개 상품 읽음" + (f" (첫 상품: {items[0].name[:30]})" if items else ""),
-                    "first": items[0].to_dict() if items else None}
+            return list_step(lambda: ad.search(args.keyword, limit=5), "검색")
 
         def do_product():
             gid = args.product or (found.get("items") or [None])[0]
             if gid is None:
-                return {"summary": "검색 결과가 없어 건너뜀"}
+                return {"summary": "읽은 상품이 없어 건너뜀 (--product 로 상품번호를 직접 줄 수 있어요)"}
             gid = gid if isinstance(gid, str) else gid.product_id
             ad.allow_browser = False
             p = ad.product(gid)
-            return {"product": p.to_dict(),
-                    "summary": f"{p.name[:30] or '(이름 못 읽음)'} / 가격 {p.price} / 평점 {p.rating} / 리뷰 {p.review_count}"}
+            row = {**response_info(), "product": p.to_dict(),
+                   "summary": f"{p.name[:30] or '(이름 못 읽음)'} / 가격 {p.price} / 평점 {p.rating} / 리뷰 {p.review_count}"}
+            if not p.name or p.price is None:
+                row["_result"] = "suspect"
+                row["suspect_reason"] = "상세 페이지에서 이름이나 가격을 못 읽음"
+            return row
 
         print(f"\n== {label} 방식으로 확인 ==")
         ok = step("main", lambda: page(base + "/store/main/main.do"))
         if ok:
-            ok = step("ranking", lambda: page(base + "/store/main/getBestList.do", base + "/store/main/main.do"))
+            ok = step("ranking", lambda: list_step(lambda: ad.ranking(limit=5), "랭킹"))
         if ok:
             ok = step("search", do_search)
         if ok:
             step("product", do_product)
         report["modes"][label] = {"verdict": verdict, "steps": steps}
-        if verdict != "ok":
+        if verdict != "ok" and verdict_all in ("ok", "suspect"):
             verdict_all = verdict
         if verdict == "blocked":
             print("  봇 확인/차단 화면이 나와서 여기서 멈춥니다 (풀지 않음).")
@@ -156,14 +200,18 @@ def cmd_probe(args) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     msg = {"ok": "막히지 않았어요. 수집을 시작해도 됩니다.",
+           "suspect": "차단 화면은 아니지만 일부 응답이 정상 페이지로 보이지 않아요. 보고서의 suspect_reason 을 확인하고, "
+                      "--save-raw 로 받은 HTML 을 확인해 주세요.",
            "blocked": "봇 확인/차단 화면이 나왔어요. 이 서버에서는 지금 방식으로 수집하지 마세요.",
            "rate_limited": "요청이 너무 많다는 응답(429/503)이 왔어요. 간격을 늘려 나중에 다시 확인하세요.",
            "error": "접속 자체가 안 됐어요. 서버의 외부 접속(프록시/방화벽) 설정을 먼저 확인하세요."}[verdict_all]
     print(f"\n결과: {verdict_all}  {msg}\n보고서: {out}")
-    return 0 if verdict_all == "ok" else 2
+    return {"ok": 0, "suspect": 1}.get(verdict_all, 2)
 
 
 # ── 수집 명령 ───────────────────────────────────────────
+EMPTY_LIST_HINT = ("상품을 하나도 못 읽었어요. 페이지 구조가 바뀌었을 수 있어요. "
+                   "`probe --save-raw` 로 받은 HTML 을 data/probe_raw/ 에 저장해 확인해 주세요.")
 def cmd_search(args) -> int:
     ad = make_adapter(args)
     items = ad.search(args.keyword, limit=args.limit)
@@ -171,6 +219,8 @@ def cmd_search(args) -> int:
         ad.store.upsert_product(p)
     _print([p.to_dict() for p in items])
     print(f"{len(items)}개 저장", file=sys.stderr)
+    if not items:
+        print(EMPTY_LIST_HINT, file=sys.stderr)
     return 0
 
 
@@ -180,6 +230,8 @@ def cmd_ranking(args) -> int:
     for p in items:
         ad.store.upsert_product(p)
     _print([p.to_dict() for p in items])
+    if not items:
+        print(EMPTY_LIST_HINT, file=sys.stderr)
     return 0
 
 
@@ -260,6 +312,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--compare", action="store_true", help="크롬 흉내 없는 평범한 접속도 비교")
     p.add_argument("--browser", action="store_true", help="화면 없는 브라우저로도 한 번 확인 (Playwright 필요)")
     p.add_argument("--out", default="data/probe_report.json")
+    p.add_argument("--save-raw", action="store_true", help="각 단계에서 받은 HTML 을 파일로 저장 (원인 확인용)")
+    p.add_argument("--raw-dir", default="data/probe_raw", help="--save-raw 저장 위치")
     p.set_defaults(func=cmd_probe)
 
     p = sub.add_parser("search"); p.add_argument("keyword"); p.add_argument("--limit", type=int, default=20)

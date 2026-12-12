@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import re
+
 # 이 표시가 있으면 페이지 크기와 상관없이 봇 확인 화면으로 본다
 STRONG_MARKERS = (
     "cf-challenge",
@@ -15,6 +17,15 @@ STRONG_MARKERS = (
     "captcha-delivery",       # DataDome
     "px-captcha",             # PerimeterX
     "_incapsula_resource",
+    "window._cf_chl_opt",     # Cloudflare JS 확인 화면 (2026-12 클라우드 서버에서 실제로 받은 화면)
+    "cdn-cgi/challenge-platform",
+)
+# 제목(<title>)에 이 글자가 있으면 기다림/확인 화면으로 본다
+TITLE_MARKERS = (
+    "잠시만 기다려",            # 올리브영 Cloudflare 확인 화면 제목: "잠시만 기다려 주세요 - 올리브영"
+    "just a moment",
+    "attention required",
+    "access denied",
 )
 # 정상 페이지에도 (로그인 위젯 등으로) 들어 있을 수 있어서, 페이지가 작을 때만 차단으로 본다
 WEAK_MARKERS = (
@@ -41,10 +52,31 @@ class DailyCapReached(RuntimeError):
     """하루 요청 한도에 도달했을 때."""
 
 
-def looks_like_challenge(status: int, text: str) -> str | None:
+def page_title(text: str) -> str:
+    m = re.search(r"<title[^>]*>(.*?)</title>", text or "", re.I | re.S)
+    return re.sub(r"\s+", " ", m.group(1)).strip()[:120] if m else ""
+
+
+def header_challenge(headers: dict | None) -> str | None:
+    """Cloudflare 는 확인 화면을 보낼 때 응답 머리말에 cf-mitigated: challenge 를 붙인다."""
+    for k, v in (headers or {}).items():
+        if str(k).lower() == "cf-mitigated" and "challenge" in str(v).lower():
+            return "응답 머리말 cf-mitigated: challenge (Cloudflare 확인 화면)"
+    return None
+
+
+def looks_like_challenge(status: int, text: str, headers: dict | None = None) -> str | None:
     """봇 확인/차단 화면이면 그 이유를, 아니면 None."""
+    reason = header_challenge(headers)
+    if reason:
+        return f"{reason} (HTTP {status})"
     text = text or ""
-    head = text[:20000].lower()
+    title = page_title(text).lower()
+    for m in TITLE_MARKERS:
+        if m in title:
+            return f"page title '{page_title(text)}' (HTTP {status})"
+    # 큰 페이지 끝부분에 확인 스크립트가 붙는 경우도 있어 앞뒤를 같이 본다
+    head = (text[:20000] + text[-20000:]).lower()
     for m in STRONG_MARKERS:
         if m in head:
             return f"challenge marker '{m}' (HTTP {status})"
@@ -54,4 +86,21 @@ def looks_like_challenge(status: int, text: str) -> str | None:
                 return f"challenge marker '{m}' on small page (HTTP {status})"
     if status in (401, 403):
         return f"HTTP {status} (접근 거부)"
+    return None
+
+
+THIN_PAGE = 10000
+
+
+def thin_page_reason(status: int, text: str) -> str | None:
+    """차단 화면은 아니지만 '정상 페이지라고 보기엔 이상한' 응답이면 그 이유를 알려 준다.
+
+    멈추거나 쉬는 시간을 걸지는 않는다. probe 에서 'ok' 대신 'suspect' 로 표시하는 데 쓴다.
+    """
+    text = text or ""
+    low = text.lower()
+    if re.search(r"<meta[^>]+http-equiv=[\"']?refresh", low) or re.search(r"location\.(replace|href)\s*[=(]", low[:5000]):
+        return f"다른 주소로 넘기는 작은 페이지 ({len(text):,} bytes)"
+    if len(text) < THIN_PAGE:
+        return f"페이지가 너무 작음 ({len(text):,} bytes, 정상 화면은 보통 수십-수백 KB)"
     return None

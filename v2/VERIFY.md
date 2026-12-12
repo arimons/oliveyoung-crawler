@@ -26,3 +26,22 @@
 - 리뷰 JSON 구조는 추정 규칙(jsonscan.py)으로 읽음. 실제 키 이름이 다르면 jsonscan.py 의 키 목록에 추가
 - 상세 페이지는 새 디자인이라 HTML 만으로 가격을 못 읽을 수 있음 (그 경우 브라우저 대체가 동작)
 - 검색 카드 클래스 이름은 예전 레포 기준
+
+## 진행 기록
+
+2026-12-12 맥(가정 네트워크)에서 probe --compare 결과
+- 평범한 접속: 메인에서 403, 차단 화면으로 판정
+- 크롬 흉내 접속: 메인 200 이지만 2,498 bytes 로 너무 작음, 랭킹 200 (370 KB), 검색 200 이지만 상품 0개
+- 같은 맥의 브라우저로는 메인이 정상
+- 클라우드 서버(데이터센터)에서는 첫 요청부터 Cloudflare 확인 화면 ("잠시만 기다려 주세요 - 올리브영", 응답 머리말 cf-mitigated: challenge)
+
+이에 따라 고친 것
+- 차단 판정 보강: cf-mitigated 머리말, 확인 화면 제목, 페이지 끝의 확인 스크립트까지 본다
+- 작은 페이지나 상품 0개는 ok 대신 suspect 로 표시 (이유를 suspect_reason 에 적음)
+- 랭킹도 상품을 읽어서 개수와 첫 상품을 보여 줌
+- 목록 읽기: data-goodsno 같은 다른 속성 이름, 페이지 안 JSON(__NEXT_DATA__, 새 디자인 스크립트)에서도 상품을 찾음
+- probe --save-raw: 각 단계 HTML 을 data/probe_raw/ 에 저장
+
+다음에 맥에서 돌릴 것
+- python -m beautyscope --db data/verify.db probe --save-raw
+- 결과 요약과 data/probe_raw/chrome_main.html, chrome_search.html 의 앞부분(처음 3,000자 정도)을 붙여 주면 검색 읽기를 맞춘다

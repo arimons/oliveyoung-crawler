@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from .blocking import BlockedError, DailyCapReached, RateLimitedError, looks_like_challenge
+from .blocking import BlockedError, DailyCapReached, RateLimitedError, header_challenge, looks_like_challenge
 from .store import Store
 
 log = logging.getLogger("beautyscope.http")
@@ -55,6 +55,7 @@ class Fetcher:
             from curl_cffi import requests as cr  # 지연 import (테스트에서 가짜 세션 주입 가능)
             session = cr.Session(impersonate=self.s.impersonate) if self.s.impersonate else cr.Session()
         self.session = session
+        self.last: Response | None = None   # 마지막 응답 (probe --save-raw 용)
 
     def _wait_turn(self) -> None:
         gap = self.s.min_interval + random.uniform(0, self.s.jitter)
@@ -92,9 +93,11 @@ class Fetcher:
             self.store.count_request(self.site)
             resp = Response(url=str(r.url), status=r.status_code, text=r.text or "",
                             elapsed=self._last - t0, headers=dict(r.headers))
+            self.last = resp
             log.info("%s %s -> %s (%d bytes, %.1fs)", method, url, resp.status, len(resp.text), resp.elapsed)
 
-            if resp.status in (429, 503) and "challenge" not in resp.text[:5000].lower():
+            if (resp.status in (429, 503) and "challenge" not in resp.text[:5000].lower()
+                    and not header_challenge(resp.headers)):
                 if attempt < self.s.max_retries:
                     log.warning("HTTP %s, %.0f초 쉬고 다시 시도 (%d/%d)", resp.status, delay, attempt + 1, self.s.max_retries)
                     time.sleep(delay)
@@ -102,7 +105,9 @@ class Fetcher:
                     continue
                 raise RateLimitedError(f"{self.site}: HTTP {resp.status} 가 계속돼 멈췄어요.")
 
-            reason = looks_like_challenge(resp.status, resp.text) if expect_html or resp.status >= 400 else None
+            reason = header_challenge(resp.headers)
+            if not reason and (expect_html or resp.status >= 400):
+                reason = looks_like_challenge(resp.status, resp.text)
             if reason:
                 self.store.set_cooldown(self.site, self.s.cooldown_hours, reason)
                 raise BlockedError(f"{self.site}: 봇 확인/차단 화면 감지 → 풀지 않고 멈춤. {reason}")

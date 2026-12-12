@@ -14,8 +14,8 @@ from beautyscope.store import Store
 
 
 class FakeResp:
-    def __init__(self, status=200, text="", url="https://x/"):
-        self.status_code, self.text, self.url, self.headers = status, text, url, {}
+    def __init__(self, status=200, text="", url="https://x/", headers=None):
+        self.status_code, self.text, self.url, self.headers = status, text, url, headers or {}
 
 
 class FakeSession:
@@ -84,6 +84,27 @@ class FetcherTests(unittest.TestCase):
         self.assertIsNotNone(looks_like_challenge(200, "<html><div class='g-recaptcha'></div></html>"))
 
 
+    def test_cloudflare_header_blocks_even_with_200(self):
+        st = tmp_store()
+        sess = FakeSession([FakeResp(200, "<html>tiny</html>", headers={"CF-Mitigated": "challenge"})])
+        f = Fetcher("s", st, FetchSettings(**FAST), session=sess)
+        with self.assertRaises(BlockedError):
+            f.get("https://x/")
+
+    def test_oliveyoung_wait_page_title(self):
+        # 2026-12-12 클라우드 서버에서 실제로 받은 확인 화면의 제목과 스크립트 표시
+        page = ("<html><head><title>잠시만 기다려 주세요 - 올리브영</title></head><body>" + "x" * 40000
+                + "<script>window._cf_chl_opt={}</script></body></html>")
+        self.assertIsNotNone(looks_like_challenge(200, page))
+        self.assertIsNotNone(looks_like_challenge(200, page.replace("잠시만 기다려 주세요", "올리브영")))
+
+    def test_thin_page(self):
+        from beautyscope.blocking import thin_page_reason
+        self.assertIsNotNone(thin_page_reason(200, "<html>" + "a" * 2400 + "</html>"))
+        self.assertIsNotNone(thin_page_reason(200, "<html><meta http-equiv='refresh' content='0;url=/x'>" + "a" * 20000))
+        self.assertIsNone(thin_page_reason(200, "<html>" + "a" * 20000 + "</html>"))
+
+
 class StoreTests(unittest.TestCase):
     def test_review_dedupe(self):
         st = tmp_store()
@@ -136,7 +157,29 @@ DETAIL_RENDERED = """<html><head><title>바이오힐 보 프로바이오덤 크�
 <div>평점 4.9 리뷰 51,037건</div></main></body></html>"""
 
 
+NEXT_DATA_LIST = """<html><body><div id="__next"></div>
+<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"result":{"goodsList":[
+ {"goodsNo":"A000000184228","goodsName":"자작나무 수분 선크림","brandName":"라운드랩","finalPrice":17900,"normalPrice":25000},
+ {"goodsNo":"A000000999999","goodsName":"어성초 선크림","brandName":"아누아","finalPrice":19000}
+]}}}}</script></body></html>"""
+
+ESCAPED_LIST = r"""<html><script>self.__next_f.push([1,"{\"goodsNo\":\"A000000111111\",\"goodsName\":\"수분 크림\",\"brandName\":\"브랜드A\",\"salePrice\":12000}"])</script></html>"""
+
+DATA_ATTR_LIST = """<ul><li class="item" data-goodsno="A000000222222"><span class="tx_brand">브랜드B</span>
+<p class="tx_name">진정 토너</p><span class="tx_cur"><span class="tx_num">15,000</span>원</span></li></ul>"""
+
+
 class OliveYoungParseTests(unittest.TestCase):
+    def test_list_from_embedded_json(self):
+        oy = OliveYoung(Fetcher("oliveyoung", tmp_store(), FetchSettings(**FAST), session=FakeSession([])), tmp_store())
+        items = oy.parse_cards(NEXT_DATA_LIST)
+        self.assertEqual([i.product_id for i in items], ["A000000184228", "A000000999999"])
+        self.assertEqual((items[0].brand, items[0].price, items[0].list_price), ("라운드랩", 17900, 25000))
+        items = oy.parse_cards(ESCAPED_LIST)
+        self.assertEqual((items[0].product_id, items[0].name, items[0].price), ("A000000111111", "수분 크림", 12000))
+        items = oy.parse_cards(DATA_ATTR_LIST)
+        self.assertEqual((items[0].product_id, items[0].name, items[0].price), ("A000000222222", "진정 토너", 15000))
+
     def setUp(self):
         st = tmp_store()
         self.oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=FakeSession([])), st)
@@ -191,7 +234,7 @@ class CliTests(unittest.TestCase):
     def test_probe_with_fake_site(self):
         from beautyscope import cli
         pages = [FakeResp(200, "<html>" + "main " * 5000 + "</html>"),
-                 FakeResp(200, "<html>" + "best " * 5000 + "</html>"),
+                 FakeResp(200, SEARCH_HTML),
                  FakeResp(200, SEARCH_HTML),
                  FakeResp(200, DETAIL_RENDERED)]
         sess = FakeSession(pages)
@@ -203,6 +246,29 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(rep["verdict"], "ok")
         self.assertEqual(rep["modes"]["chrome"]["steps"][3]["product"]["price"], 25400)
+
+    def test_probe_marks_small_main_and_empty_search_as_suspect(self):
+        # 2026-12-12 맥에서 받은 결과와 같은 모양: 메인 200 이지만 2.5KB, 검색 200 이지만 상품 0개
+        from beautyscope import cli
+        pages = [FakeResp(200, "<html><title>올리브영</title>" + "a" * 2400 + "</html>"),
+                 FakeResp(200, SEARCH_HTML),
+                 FakeResp(200, "<html><title>검색</title>" + "b" * 30000 + "</html>"),
+                 FakeResp(200, DETAIL_RENDERED)]
+        sess = FakeSession(pages)
+        d = tempfile.mkdtemp()
+        real = cli.make_adapter
+        with mock.patch.object(cli, "make_adapter", lambda a, s=None, session=None: real(a, FetchSettings(**FAST), sess)):
+            code = cli.main(["--db", f"{d}/t.db", "--config", f"{d}/none.json", "probe", "--out", f"{d}/r.json",
+                             "--save-raw", "--raw-dir", f"{d}/raw"])
+        rep = json.loads(Path(f"{d}/r.json").read_text())
+        steps = {s["step"]: s for s in rep["modes"]["chrome"]["steps"]}
+        self.assertEqual(code, 1)
+        self.assertEqual(rep["verdict"], "suspect")
+        self.assertEqual(steps["main"]["result"], "suspect")
+        self.assertEqual(steps["ranking"]["products_parsed"], 2)
+        self.assertEqual(steps["search"]["result"], "suspect")
+        self.assertEqual(steps["product"]["result"], "ok")   # 랭킹 첫 상품으로 상세 확인
+        self.assertTrue(Path(steps["search"]["raw_file"]).read_text().startswith("<html><title>검색"))
 
     def test_probe_stops_on_challenge(self):
         from beautyscope import cli
