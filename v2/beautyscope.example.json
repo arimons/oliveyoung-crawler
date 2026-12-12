@@ -8,7 +8,7 @@
     "cooldown_hours": 12.0
   },
   "oliveyoung": {
-    "_설명": "discover 로 데이터 주소를 찾으면 아래 _review_api / _search_api 의 이름 앞 밑줄을 지우고 값을 채우세요. 그러면 브라우저 없이 수집합니다.",
+    "_설명": "리뷰는 discover 나 평소 크롬의 개발자 도구로 데이터 주소를 찾으면 _review_api 의 이름 앞 밑줄을 지우고 값을 채우세요. 검색은 기본값(NewMainSearchApi.do)이 들어 있어서 바꿀 때만 _search_api 를 씁니다. search_api 를 false 로 두면 검색 목록 주소를 쓰지 않아요.",
     "_review_api": {
       "method": "GET",
       "url": "https://www.oliveyoung.co.kr/찾은/주소",
@@ -24,17 +24,26 @@
     },
     "_search_api": {
       "method": "POST",
-      "url": "https://www.oliveyoung.co.kr/찾은/검색목록/주소",
+      "url": "https://www.oliveyoung.co.kr/store/search/NewMainSearchApi.do",
       "data": {
         "query": "{query}",
         "startCount": "{start}",
         "listnum": "{size}",
-        "sort": "RANK/DESC"
+        "sort": "RANK/DESC",
+        "goods_sort": "WEIGHT/DESC,RANK/DESC",
+        "collection": "OLIVE_GOODS,OLIVE_PLAN,OLIVE_EVENT,OLIVE_BRAND,OLIVE_QUICK_LINK",
+        "typeChk": "thum",
+        "quickYn": "N",
+        "displayMediaTypes": "02"
       },
       "first_page": 1,
       "page_size": 24,
       "max_pages": 3,
-      "_메모": "{query}=검색어, {page}=페이지 번호, {start}=건너뛸 개수, {size}=한 번에 받을 개수. 실제 이름은 discover --search 보고서의 post_data 를 따르세요."
+      "_메모": "기본값과 같은 예시예요. {query}=검색어, {start}=건너뛸 개수, {size}=한 번에 받을 개수, {page}=페이지 번호.",
+      "headers": {
+        "X-Requested-With": "XMLHttpRequest",
+        "Origin": "https://www.oliveyoung.co.kr"
+      }
     }
   }
 }

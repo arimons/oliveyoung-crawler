@@ -34,6 +34,31 @@ UNIT_PRICE_RE = re.compile(r"\(?\s*[\d.]+\s*[a-zA-Z가-힣]*\s*당\s*[\d,]+\s*�
 PRICE_RE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d{3,7})\s*원")
 
 
+# 2026-12-13 사용자가 평소 크롬 개발자 도구에서 확인한 검색 목록 요청 (검색 페이지가 뜬 뒤 스크립트가 보냄).
+# beautyscope.json 의 oliveyoung.search_api 로 덮어쓸 수 있고, false 로 두면 쓰지 않는다.
+DEFAULT_SEARCH_API: dict = {
+    "method": "POST",
+    "url": "https://www.oliveyoung.co.kr/store/search/NewMainSearchApi.do",
+    "headers": {
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+        "X-Requested-With": "XMLHttpRequest",
+        "Origin": "https://www.oliveyoung.co.kr",
+    },
+    "data": {
+        "query": "{query}", "reQuery": "", "rt": "",
+        "collection": "OLIVE_GOODS,OLIVE_PLAN,OLIVE_EVENT,OLIVE_BRAND,OLIVE_QUICK_LINK",
+        "listnum": "{size}", "startCount": "{start}", "sort": "RANK/DESC",
+        "goods_sort": "WEIGHT/DESC,RANK/DESC", "disPlayCateId": "", "cateId": "", "cateId2": "",
+        "sale_below_price": "", "sale_over_price": "", "brandCheck": "", "benefitCheck": "",
+        "attrCheck0": "", "attrCheck1": "", "attrCheck2": "", "attrCheck3": "", "attrCheck4": "",
+        "typeChk": "thum", "onlyOneBrand": "", "quickYn": "N", "displayMediaTypes": "02",
+    },
+    "first_page": 1,
+    "page_size": 24,
+    "max_pages": 3,
+}
+
+
 def _int(s: Any) -> Optional[int]:
     if s is None:
         return None
@@ -153,13 +178,14 @@ class OliveYoung(SiteAdapter):
 
         2026-12 확인: 검색 페이지(getSearchMain.do)는 틀만 보내고, 상품 목록은 페이지가 뜬 뒤
         스크립트가 따로 불러와 빈 칸(id="ajaxList")에 채운다. 그래서
-        1) beautyscope.json 에 search_api 가 있으면 그 주소로 바로 받는다 (브라우저 없음, 가장 가벼움)
+        1) 검색 목록 주소(NewMainSearchApi.do, 기본값 DEFAULT_SEARCH_API)로 바로 받는다 (브라우저 없음, 가장 가벼움).
+           beautyscope.json 의 search_api 로 바꿀 수 있고, false 면 2) 로 간다
         2) 없으면 브라우저로 페이지를 한 번 그려서 읽고, 목록을 불러온 주소를 힌트 파일로 남긴다
         3) 브라우저도 못 쓰면 빈 목록과 함께 이유를 self.notice 에 남긴다
         """
         self.notice = None
         cat = f"search:{keyword}"
-        api = self.config.get("search_api")
+        api = self.config.get("search_api", DEFAULT_SEARCH_API)
         if api:
             return self._search_http(keyword, api, limit, cat)
         r = self.http.get(self.search_url(keyword), referer=self.base_url + "/store/main/main.do")
@@ -196,14 +222,28 @@ class OliveYoung(SiteAdapter):
                                   expect_html=False)
             batch = [p for p in self.products_from_response(r.text, cat) if p.product_id not in seen]
             if not batch:
+                if not out:
+                    self._save_list_response(r.text)
                 break
             for p in batch:
                 seen.add(p.product_id)
                 out.append(p)
-            if len(out) >= limit:
+            if len(out) >= limit or len(batch) < size:   # 다 모았거나 마지막 페이지
                 break
             page += 1
         return out[:limit]
+
+    def _save_list_response(self, text: str) -> None:
+        """목록 주소에서 상품을 하나도 못 읽었을 때, 받은 응답을 그대로 남긴다 (요청을 더 보내지 않고 고칠 수 있게)."""
+        import os
+        d = Path(os.environ.get("BEAUTYSCOPE_DATA", "data")) / "debug"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            path = d / f"{time.strftime('%Y%m%d_%H%M%S')}_oliveyoung_search_api.txt"
+            path.write_text(text or "", encoding="utf-8")
+            log.warning("검색 목록 주소에서 상품을 읽지 못했어요. 받은 응답을 %s 에 저장했어요. 이 파일을 보내 주면 읽는 방법을 맞출 수 있어요.", path)
+        except OSError:
+            log.warning("검색 목록 주소에서 상품을 읽지 못했어요.")
 
     def products_from_response(self, text: str, category: str = "") -> list[Product]:
         """목록 응답 하나에서 상품 읽기: HTML 조각이면 카드로, JSON 이면 안쪽 상품/HTML 조각을 찾아서."""

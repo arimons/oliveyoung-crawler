@@ -238,7 +238,7 @@ class OliveYoungParseTests(unittest.TestCase):
     def test_search_results_load_later(self):
         st = tmp_store()
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=FakeSession([FakeResp(200, SEARCH_SHELL)])),
-                        st, allow_browser=False)
+                        st, {"search_api": False}, allow_browser=False)
         self.assertEqual(oy.search("선크림"), [])
         self.assertIn("discover --search", oy.notice)
 
@@ -252,6 +252,31 @@ class OliveYoungParseTests(unittest.TestCase):
         items = oy.search("선크림", limit=10)
         self.assertEqual([i.product_id for i in items], ["A000000184228", "A000000999999", "A000000333333", "A000000444444"])
         self.assertEqual(sess.calls[1][2]["data"], {"query": "선크림", "startCount": "2", "listnum": "2"})
+
+    def test_default_search_api_is_the_list_request(self):
+        # 2026-12-13 사용자가 크롬 개발자 도구에서 확인한 NewMainSearchApi.do (POST, 폼 값)
+        st = tmp_store()
+        body = json.dumps({"data": {"goodsList": [
+            {"goodsNo": "A000000184228", "goodsNm": "라운드랩 선크림", "brandNm": "라운드랩", "finalPrice": 17900, "normPrc": 25000},
+            {"goodsNo": "A000000999999", "goodsNm": "토리든 선세럼", "brandNm": "토리든", "finalPrice": 15000}]}})
+        sess = FakeSession([FakeResp(200, body)])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        items = oy.search("선크림", limit=10)
+        self.assertEqual([(i.product_id, i.brand, i.price, i.list_price) for i in items],
+                         [("A000000184228", "라운드랩", 17900, 25000), ("A000000999999", "토리든", 15000, None)])
+        method, url, kw = sess.calls[0]
+        self.assertEqual((method, url), ("POST", "https://www.oliveyoung.co.kr/store/search/NewMainSearchApi.do"))
+        self.assertEqual((kw["data"]["query"], kw["data"]["startCount"], kw["data"]["listnum"]), ("선크림", "0", "24"))
+        self.assertEqual(kw["headers"]["X-Requested-With"], "XMLHttpRequest")
+        self.assertEqual(len(sess.calls), 1)   # 24개보다 적게 왔으면 다음 페이지를 묻지 않음
+
+    def test_search_api_unreadable_response_is_saved(self):
+        st = tmp_store()
+        sess = FakeSession([FakeResp(200, '{"result": "모르는 모양"}')])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        self.assertEqual(oy.search("선크림"), [])
+        saved = sorted((Path(_os.environ["BEAUTYSCOPE_DATA"]) / "debug").glob("*_oliveyoung_search_api.txt"))
+        self.assertTrue(saved and "모르는 모양" in saved[-1].read_text(encoding="utf-8"))
 
     def test_list_from_embedded_json(self):
         oy = OliveYoung(Fetcher("oliveyoung", tmp_store(), FetchSettings(**FAST), session=FakeSession([])), tmp_store())
@@ -358,6 +383,7 @@ class CliTests(unittest.TestCase):
         pages = [FakeResp(200, QUEUE_MAIN), FakeResp(200, SEARCH_HTML), FakeResp(200, SEARCH_SHELL), FakeResp(200, DETAIL_NEW)]
         sess = FakeSession(pages)
         d = tempfile.mkdtemp()
+        Path(f"{d}/none.json").write_text('{"oliveyoung": {"search_api": false}}')   # 검색 목록 주소를 끈 경우
         real = cli.make_adapter
         with mock.patch.object(cli, "make_adapter", lambda a, s=None, session=None: real(a, FetchSettings(**FAST), sess)):
             code = cli.main(["--db", f"{d}/t.db", "--config", f"{d}/none.json", "probe", "--out", f"{d}/r.json"])

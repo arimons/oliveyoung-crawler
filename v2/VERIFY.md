@@ -73,3 +73,13 @@
 - 정리: 목록·리뷰 주소는 자동 브라우저 대신 평소 크롬의 개발자 도구로 한 번 찾는다 (README '검색을 브라우저 없이 바꾸는 방법' 참고). 찾고 나면 수집은 브라우저 없이 한다
 - 같은 밤에 여러 번 요청했으므로, 다음 시도는 시간을 두고 한다
 
+2026-12-13 01:14 평소 크롬 개발자 도구로 검색 목록 요청 확인 (사용자)
+- 목록: POST /store/search/NewMainSearchApi.do, 폼 값 query, listnum=24, startCount=0, sort=RANK/DESC, goods_sort=WEIGHT/DESC,RANK/DESC, collection=OLIVE_GOODS,... 등
+- 함께 오는 NewCateSearchApi.do 는 카테고리별 결과(같은 검색어, collection=ALL)
+- 고친 것: search 가 기본으로 NewMainSearchApi.do 를 쓴다 (브라우저 없음). 24개보다 적게 오면 다음 페이지를 묻지 않음. 상품을 못 읽으면 응답을 data/debug/ 에 저장
+- 아직 모르는 것: 응답의 정확한 모양 (JSON 인지, HTML 조각인지), startCount 가 건너뛸 개수인지 페이지 번호인지
+
+다음에 맥에서 돌릴 것 (브라우저 필요 없음, 요청 1-2번)
+- python -m beautyscope --db data/verify.db --no-browser search 선크림 --limit 5
+- 상품이 나오면 결과를, 0개면 data/debug/ 에 저장된 파일을 붙여 준다
+
