@@ -286,36 +286,39 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertTrue(dalba.name.startswith("[26년 어워즈"))
 
     def test_default_review_api_is_the_cursor_request(self):
-        # 2026-12-13 사용자가 크롬 개발자 도구에서 확인한 리뷰 요청 (JSON 본문, page 0 부터, 최신순)
+        # 2026-12-13 확인된 커서 API: page 0 부터 size=50 으로 요청하고, 다음 묶음은 cursorId/cursorScore/cursorCount
         st = tmp_store()
         def page(ids):
             return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
                                                    "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids]}})
-        sess = FakeSession([FakeResp(200, page(range(10))), FakeResp(200, page(range(10, 13)))])
+        sess = FakeSession([FakeResp(200, page(range(50))), FakeResp(200, page(range(50, 53)))])
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
-        revs = oy.reviews("A000001004727", max_reviews=40)
-        self.assertEqual(len(revs), 13)
-        self.assertEqual(len(sess.calls), 2)   # 두 번째 페이지가 10개보다 적어서 멈춤
+        revs = oy.reviews("A000001004727", max_reviews=80)
+        self.assertEqual(len(revs), 53)
+        self.assertEqual(len(sess.calls), 2)   # 두 번째 페이지가 요청 개수(30)보다 적어서 멈춤
         method, url, kw = sess.calls[0]
         self.assertEqual((method, url), ("POST", "https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor"))
-        self.assertEqual(kw["json"], {"goodsNumber": "A000001004727", "page": 0, "size": 10,
+        self.assertEqual(kw["json"], {"goodsNumber": "A000001004727", "page": 0, "size": 50,
                                       "sortType": "DATETIME_DESC", "reviewType": "ALL"})
-        # 두 번째부터는 page 대신 직전 묶음 마지막 리뷰 번호를 cursorId 로 (스크롤 끝에서 화면이 보내는 것과 같은 모양)
-        self.assertEqual(sess.calls[1][2]["json"], {"goodsNumber": "A000001004727", "size": 10, "sortType": "DATETIME_DESC",
-                                                    "reviewType": "ALL", "cursorId": 9, "cursorScore": None, "cursorCount": None})
+        # 두 번째부터는 page 대신 직전 묶음 마지막 리뷰 번호를 cursorId 로, 남은 개수(30)만큼 요청
+        self.assertEqual(sess.calls[1][2]["json"], {"goodsNumber": "A000001004727", "size": 30, "sortType": "DATETIME_DESC",
+                                                    "reviewType": "ALL", "cursorId": 49, "cursorScore": None, "cursorCount": None})
         self.assertEqual(kw["headers"]["Referer"], "https://www.oliveyoung.co.kr/")
 
     def test_review_cursor_from_response(self):
         st = tmp_store()
-        def page(ids, nxt):
+        def page(ids, nxt, score=None):
             return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
                                                    "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids],
-                                        "nextCursorId": nxt}})
-        sess = FakeSession([FakeResp(200, page(range(100, 110), 72507464)), FakeResp(200, page(range(110, 120), 72507183)),
-                            FakeResp(200, page(range(120, 125), None))])
+                                        "nextCursorId": nxt, "nextCursorScore": score}})
+        sess = FakeSession([FakeResp(200, page(range(100, 150), 72507464, 8910.0)),
+                            FakeResp(200, page(range(150, 200), 72507183, 6200.0)),
+                            FakeResp(200, page(range(200, 205), None, None))])
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
-        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=40)), 25)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=120, sort="useful")), 105)
         self.assertEqual([c[2]["json"].get("cursorId") for c in sess.calls], [None, 72507464, 72507183])
+        self.assertEqual([c[2]["json"].get("cursorScore") for c in sess.calls], [None, 8910.0, 6200.0])
+        self.assertEqual([c[2]["json"].get("sortType") for c in sess.calls], ["USEFUL_SCORE_DESC"] * 3)
 
     def test_review_stop_reason(self):
         # 300개를 달라고 했는데 사이트가 다음 묶음 대신 같은 리뷰를 다시 보내면 멈추고, 이유를 남긴다
@@ -323,21 +326,51 @@ class OliveYoungParseTests(unittest.TestCase):
         def page(ids):
             return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
                                                    "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids]}})
-        sess = FakeSession([FakeResp(200, page(range(900, 890, -1))), FakeResp(200, page(range(890, 880, -1))),
-                            FakeResp(200, page(range(900, 890, -1)))])
+        sess = FakeSession([FakeResp(200, page(range(900, 850, -1))), FakeResp(200, page(range(850, 800, -1))),
+                            FakeResp(200, page(range(900, 850, -1)))])
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
-        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=300)), 20)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=300)), 100)
         self.assertIn("같은 리뷰를 다시", oy.last_review_stop)
-        sess = FakeSession([FakeResp(200, page(range(900, 890, -1))), FakeResp(200, page(range(890, 880, -1)))])
+        sess = FakeSession([FakeResp(200, page(range(900, 885, -1)))])
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
         self.assertEqual(len(oy.reviews("A000001004727", max_reviews=15)), 15)
         self.assertIn("최대 15개", oy.last_review_stop)
         # 비로그인 한도(loginRequired: true)가 내려오면 그 이유를 남긴다
         login_req = json.dumps({"status": "SUCCESS", "code": 200, "data": {"goodsReviewList": [], "hasNext": False, "loginRequired": True}})
-        sess = FakeSession([FakeResp(200, page(range(900, 890, -1))), FakeResp(200, login_req)])
+        sess = FakeSession([FakeResp(200, page(range(900, 850, -1))), FakeResp(200, login_req)])
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
-        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=300)), 10)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=300)), 50)
         self.assertIn("비로그인 한도", oy.last_review_stop)
+
+    def test_balanced_review_collection_plan_and_dedup(self):
+        # 균형 수집(기본 250개): 유용한순 100(50x2) + 낮은 평점순 100(50x2) + 최신순 50(50x1) = 5회 호출
+        st = tmp_store()
+        def page(ids, score=None):
+            return json.dumps({"data": {
+                "list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                          "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids],
+                "nextCursorId": ids[-1] if ids else None, "nextCursorScore": score, "hasNext": True,
+            }})
+        sess = FakeSession([
+            FakeResp(200, page(list(range(1000, 1050)), 900.0)),   # useful p1 (50)
+            FakeResp(200, page(list(range(1050, 1100)), 800.0)),   # useful p2 (50)
+            FakeResp(200, page(list(range(2000, 2050)), 1.0)),     # low p1 (50)
+            FakeResp(200, page(list(range(2050, 2100)), 2.0)),     # low p2 (50)
+            # latest p1 (50): 앞의 5개는 useful 과 중복
+            FakeResp(200, page(list(range(1000, 1005)) + list(range(3000, 3045)))),
+        ])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        revs = oy.reviews("A000001004727", max_reviews=250, sort="balanced")
+        self.assertEqual(len(revs), 245)  # 중복 5개 제외
+        self.assertEqual(len(sess.calls), 5)
+        self.assertEqual([c[2]["json"]["sortType"] for c in sess.calls],
+                         ["USEFUL_SCORE_DESC", "USEFUL_SCORE_DESC", "RATING_ASC", "RATING_ASC", "DATETIME_DESC"])
+        self.assertEqual([c[2]["json"]["size"] for c in sess.calls], [50, 50, 50, 50, 50])
+        self.assertEqual(sess.calls[1][2]["json"]["cursorScore"], 900.0)
+        self.assertEqual(sess.calls[3][2]["json"]["cursorScore"], 1.0)
+        self.assertIn("유용한순 100", oy.last_review_stop)
+        self.assertIn("낮은 평점순 100", oy.last_review_stop)
+        self.assertIn("최신순 45", oy.last_review_stop)
 
     def test_rerun_stops_at_saved_reviews(self):
         # 다시 돌리면 이미 저장된 리뷰에 닿는 순간 멈춘다. 그 위에 새로 달린 것만 가져온다

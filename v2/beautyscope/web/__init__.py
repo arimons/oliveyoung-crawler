@@ -36,6 +36,13 @@ _PREFIX_OK = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
 _SITE_OK = re.compile(r"^[a-z]+$")
 
 
+REVIEW_SORTS = ("balanced", "useful", "low_rating", "latest")
+
+
+def _clean_sort(value: str) -> str:
+    return value if value in REVIEW_SORTS else "balanced"
+
+
 def _prefix(request: Request) -> str:
     p = (request.headers.get("x-forwarded-prefix") or os.environ.get("BEAUTYSCOPE_BASE_PATH") or "").rstrip("/")
     return p if p and _PREFIX_OK.match(p) else ""
@@ -157,10 +164,11 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     @app.post("/collect")
     def collect_submit(request: Request, targets: str = Form(""), site: str = Form("oliveyoung"),
-                       images: str = Form(""), reviews: str = Form(""), review_max: int = Form(100),
-                       since: str = Form("")):
+                       images: str = Form(""), reviews: str = Form(""), review_max: int = Form(250),
+                       review_sort: str = Form("balanced"), since: str = Form("")):
         _check_site(site)
         params = {"images": bool(images), "reviews": bool(reviews), "review_max": max(1, min(review_max, 5000)),
+                  "review_sort": _clean_sort(review_sort),
                   "since": since if re.match(r"^\d{4}-\d{2}-\d{2}$", since or "") else ""}
         seen = set()
         for line in targets.splitlines():
@@ -243,10 +251,11 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     @app.post("/products/{site}/{pid}/collect")
     def product_recollect(request: Request, site: str, pid: str, images: str = Form(""), reviews: str = Form(""),
-                          review_max: int = Form(100)):
+                          review_max: int = Form(250), review_sort: str = Form("balanced")):
         _check_site(site); _check_pid(pid)
         queue.add("collect", site, pid, {"images": bool(images), "reviews": bool(reviews),
-                                         "review_max": max(1, min(review_max, 5000))}, who(request))
+                                         "review_max": max(1, min(review_max, 5000)),
+                                         "review_sort": _clean_sort(review_sort)}, who(request))
         return go(request, "/collect")
 
     @app.get("/files/{site}/{pid}/{path:path}")

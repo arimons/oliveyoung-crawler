@@ -60,8 +60,9 @@ DEFAULT_SEARCH_API: dict = {
 
 
 # 2026-12-13 사용자가 평소 크롬 개발자 도구에서 확인한 리뷰 목록 요청 (리뷰 탭에서 '최신순' 으로 보낸 것).
-# sortType=DATETIME_DESC 가 최신순. 첫 요청은 page=0, 그다음부터는 page 대신 cursorId 를 보낸다
-# (스크롤 끝에 닿을 때마다 화면이 보내는 요청: cursorId 72507464 → 72507183 처럼 직전 묶음의 마지막 리뷰 쪽 번호).
+# sortType: USEFUL_SCORE_DESC(유용한순), RATING_ASC(낮은 평점순), DATETIME_DESC(최신순).
+# 첫 요청은 page=0, 그다음부터는 page 대신 cursorId(+ cursorScore/cursorCount)를 보낸다.
+# size=50 까지 정식 지원(100은 거절), 비로그인 상태에서는 정렬 기준마다 최대 100개(50×2)까지 응답한다.
 # beautyscope.json 의 oliveyoung.review_api 로 덮어쓸 수 있다.
 DEFAULT_REVIEW_API: dict = {
     "method": "POST",
@@ -72,13 +73,38 @@ DEFAULT_REVIEW_API: dict = {
     },
     "referer": "https://www.oliveyoung.co.kr/",
     "body": {"goodsNumber": "{goods_no}", "page": "{page}", "size": "{size}",
-             "sortType": "DATETIME_DESC", "reviewType": "ALL"},
+             "sortType": "{sort_type}", "reviewType": "ALL"},
     "paging": "cursor",
-    "cursor_body": {"cursorId": "{cursor}", "cursorScore": None, "cursorCount": None},
+    "cursor_body": {"cursorId": "{cursor}", "cursorScore": "{cursor_score}", "cursorCount": "{cursor_count}"},
     "first_page": 0,
-    "page_size": 10,
+    "page_size": 50,
     "max_pages": 50,
 }
+
+REVIEW_SORT_TYPES: dict[str, str] = {
+    "latest": "DATETIME_DESC",
+    "useful": "USEFUL_SCORE_DESC",
+    "low_rating": "RATING_ASC",
+}
+
+
+def _balanced_plan(max_reviews: int) -> list[tuple[str, str, int]]:
+    """가치 있는 리뷰 비중을 높인 기본 조합: 유용한순 40% · 낮은 평점순 40% · 최신순 20%.
+
+    올리브영 비로그인 한도(정렬별 최대 100개)를 고려해 기본 250개일 때 100 / 100 / 50 으로 나눈다.
+    """
+    if max_reviews <= 0:
+        return []
+    useful = min(100, round(max_reviews * 0.4))
+    low = min(100, round(max_reviews * 0.4))
+    latest = min(100, max(0, max_reviews - useful - low))
+    if useful == 0 and low == 0 and latest == 0:
+        useful = max_reviews
+    return [(st, label, n) for st, label, n in (
+        ("USEFUL_SCORE_DESC", "유용한순", useful),
+        ("RATING_ASC", "낮은 평점순", low),
+        ("DATETIME_DESC", "최신순", latest),
+    ) if n > 0]
 
 # 2026-12-13 상품 상세 페이지의 자체 스크립트(정적 파일)에서 확인한 데이터 주소. 실제 응답은 맥에서 확인 전.
 # 화면의 '상품설명' 칸: GET goods/api/v1/description?goodsNumber=… 응답 data 안에
@@ -138,6 +164,14 @@ def _next_cursor(payload: Any, got: list, current: Any) -> Any:
     if nxt is None and got and str(got[-1].review_id).isdigit():
         nxt = int(got[-1].review_id)
     return None if nxt is None or nxt == current else nxt
+
+
+def _next_cursor_fields(payload: Any) -> tuple[Any, Any]:
+    """유용한순·낮은 평점순 페이징에 필요한 nextCursorScore, nextCursorCount 를 뽑는다."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, dict):
+        return data.get("nextCursorScore"), data.get("nextCursorCount")
+    return None, None
 
 
 def _int(s: Any) -> Optional[int]:
@@ -871,13 +905,15 @@ class OliveYoung(SiteAdapter):
             p.category = " > ".join(dict.fromkeys(c for c in crumbs if c))[:200]
         return p
 
+    supports_review_sort = True
+
     # ── 리뷰 ──────────────────────────────────────────
-    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
-                known_ids: Optional[set] = None) -> list[Review]:
+    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 250,
+                known_ids: Optional[set] = None, sort: str = "latest") -> list[Review]:
         gid = self.parse_id(product_id)
         api = self.config.get("review_api", DEFAULT_REVIEW_API)
         if api:
-            return self._reviews_http(gid, api, since, max_reviews, known_ids)
+            return self._reviews_http(gid, api, since, max_reviews, known_ids, sort=sort)
         if not self.allow_browser:
             raise RuntimeError(
                 "리뷰 데이터 주소(review_api)를 꺼 두었어요. beautyscope.json 에서 review_api 를 지우거나 브라우저 사용을 허용하세요."
@@ -886,19 +922,50 @@ class OliveYoung(SiteAdapter):
         return [r for r in out if not known_ids or r.review_id not in known_ids]
 
     def _reviews_http(self, gid: str, api: dict, since: Optional[str], max_reviews: int,
-                      known_ids: Optional[set] = None) -> list[Review]:
+                      known_ids: Optional[set] = None, sort: str = "latest") -> list[Review]:
+        if sort == "balanced":
+            out: list[Review] = []
+            seen: set[str] = set()
+            parts: list[str] = []
+            for sort_type, label, quota in _balanced_plan(max_reviews):
+                chronological = sort_type == "DATETIME_DESC"
+                bucket = self._reviews_http_once(
+                    gid, api, since=since, max_reviews=quota, known_ids=known_ids,
+                    sort_type=sort_type, chronological=chronological, global_seen=seen,
+                )
+                out.extend(bucket)
+                parts.append(f"{label} {len(bucket)}")
+            self.last_review_stop = " · ".join(parts)
+            return out[:max_reviews]
+        sort_type = REVIEW_SORT_TYPES.get(sort, "DATETIME_DESC")
+        return self._reviews_http_once(
+            gid, api, since=since, max_reviews=max_reviews, known_ids=known_ids,
+            sort_type=sort_type, chronological=(sort_type == "DATETIME_DESC"),
+        )
+
+    def _reviews_http_once(self, gid: str, api: dict, *, since: Optional[str], max_reviews: int,
+                           known_ids: Optional[set], sort_type: str, chronological: bool,
+                           global_seen: Optional[set[str]] = None) -> list[Review]:
         out: list[Review] = []
         seen: set[str] = set()
         page = int(api.get("first_page", 1))
-        size = int(api.get("page_size", 20))
+        size = int(api.get("page_size", 50))
         method = api.get("method", "GET").upper()
         by_cursor = api.get("paging") == "cursor"
         cursor: Any = None
+        cursor_score: Any = None
+        cursor_count: Any = None
         max_pages = int(api.get("max_pages", 200))
         # 왜 멈췄는지 남겨 둔다(웹 화면 작업 결과와 명령줄 끝 줄에 보인다)
         self.last_review_stop = f"요청 횟수 한도(max_pages {max_pages}번 × {size}개)에 닿음"
         for _ in range(max_pages):
-            vals = {"goods_no": gid, "page": page, "size": size, "cursor": cursor}
+            remain = max_reviews - len(seen)
+            if remain <= 0:
+                self.last_review_stop = f"요청한 최대 {max_reviews}개에 닿음"
+                break
+            req_size = min(size, remain)
+            vals = {"goods_no": gid, "page": page, "size": req_size, "sort_type": sort_type,
+                    "cursor": cursor, "cursor_score": cursor_score, "cursor_count": cursor_count}
             url = _fill(api["url"], vals)
             body = _fill(api.get("body"), vals, True) if method != "GET" else None
             if by_cursor and cursor is not None and isinstance(body, dict):
@@ -920,8 +987,8 @@ class OliveYoung(SiteAdapter):
                 break
             got = extract_reviews(self.site, gid, payload)
             batch = [rv for rv in got if rv.review_id not in seen]
+            data = payload.get("data") if isinstance(payload, dict) else None
             if not batch:
-                data = payload.get("data") if isinstance(payload, dict) else None
                 if isinstance(data, dict) and data.get("loginRequired"):
                     log.info("올리브영 비로그인 리뷰 한도(%d개)에 닿아 멈춰요.", len(seen))
                     self.last_review_stop = f"비로그인 한도({len(seen)}개)에 닿음 · 100개 초과는 올리브영 로그인 필요"
@@ -940,23 +1007,29 @@ class OliveYoung(SiteAdapter):
             for rv in batch:
                 seen.add(rv.review_id)
                 if known_ids and rv.review_id in known_ids:
-                    reached_known = True   # 최신순이라 여기부터 아래는 이미 모은 리뷰
-                    break
+                    if chronological:
+                        reached_known = True   # 최신순이라 여기부터 아래는 이미 모은 리뷰
+                        break
+                    continue                   # 유용한순·낮은 평점순은 이미 모은 것만 건너뛴다
+                if global_seen is not None and rv.review_id in global_seen:
+                    continue
                 if since and rv.date and rv.date < since:
                     continue
+                if global_seen is not None:
+                    global_seen.add(rv.review_id)
                 out.append(rv)
             if reached_known:
                 log.info("이미 저장된 리뷰에 닿아서 멈춰요.")
                 self.last_review_stop = "이미 저장된 리뷰에 닿음"
                 break
-            if len(out) >= max_reviews:
+            if len(out) >= max_reviews or len(seen) >= max_reviews:
                 self.last_review_stop = f"요청한 최대 {max_reviews}개에 닿음"
                 break
             dates = [rv.date for rv in batch if rv.date]
-            if since and dates and min(dates) < since:
+            if chronological and since and dates and min(dates) < since:
                 self.last_review_stop = f"{since} 이전 리뷰에 닿음"
                 break
-            if len(got) < size:   # 마지막 페이지
+            if len(got) < req_size or (isinstance(data, dict) and data.get("hasNext") is False):
                 self.last_review_stop = "마지막 묶음까지 받음"
                 break
             if by_cursor:
@@ -967,6 +1040,7 @@ class OliveYoung(SiteAdapter):
                     self.last_review_stop = "다음 묶음 위치(커서)를 못 찾음"
                     break
                 cursor = nxt
+                cursor_score, cursor_count = _next_cursor_fields(payload)
             page += 1
         return out[:max_reviews]
 

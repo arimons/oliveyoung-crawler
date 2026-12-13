@@ -128,7 +128,7 @@ class AIConfig:
     chunk_height: int = 2000         # 조각 최대 높이(px). GPT 긴 변 한도 2048 바로 아래
     overlap: int = 120               # 경계를 못 찾아 그냥 자를 때만 겹치는 높이
     max_chunks: int = 200            # 상품 하나에서 보낼 최대 조각 수 (안전장치)
-    review_chars: int = 30000        # 리뷰 분석에 넣을 최대 글자 수
+    review_chars: int = 45000        # 리뷰 분석에 넣을 최대 글자 수
     max_tokens: int = 4000
     api: str = "openai"              # "openai"(OpenAI 호환) 또는 "internal"(사내 AI Studio)
     reasoning_effort: str = "low"    # internal gpt 계열에 보내는 reasoning.effort
@@ -483,14 +483,15 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
 
 
 def review_text(reviews: list[dict], budget: int) -> tuple[str, int]:
-    """최신 리뷰부터 글자 수 한도까지 담는다. (글, 담은 리뷰 수)"""
+    """저장된 리뷰를 글자 수 한도까지 담는다. (글, 담은 리뷰 수)"""
     lines, used = [], 0
     for r in reviews:
         t = " ".join((r.get("text") or "").split())
         if not t:
             continue
         star = f"★{r['rating']:g} " if r.get("rating") is not None else ""
-        extra = " · ".join(x for x in (r.get("skin_info"), r.get("option")) if x)
+        helpful = f"도움 {r['helpful']}" if r.get("helpful") else ""
+        extra = " · ".join(x for x in (helpful, r.get("skin_info"), r.get("option")) if x)
         line = f"- [{r.get('date') or ''}] {star}{t}" + (f" ({extra})" if extra else "")
         if used + len(line) > budget and lines:
             break
@@ -506,7 +507,7 @@ def analyze_reviews(chat_fn: Callable, conf: AIConfig, product: dict, reviews: l
     text, used = review_text(reviews, conf.review_chars)
     dist = ", ".join(f"{k}점 {v}개" for k, v in (stats.get("rating_dist") or {}).items())
     head = (f"상품: {_product_line(product)}\n"
-            f"저장된 리뷰 {len(reviews)}개 중 최신 {used}개를 넣었습니다"
+            f"저장된 리뷰 {len(reviews)}개 중 {used}개를 넣었습니다"
             f" ({stats.get('oldest') or '?'} - {stats.get('latest') or '?'})."
             + (f" 평점 분포: {dist}." if dist else "") + "\n\n")
     progress(f"리뷰 {used}개 읽는 중")

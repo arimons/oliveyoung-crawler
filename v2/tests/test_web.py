@@ -154,11 +154,12 @@ class WebPages(unittest.TestCase):
 
     def test_collect_form_queues_jobs(self):
         self.c.post("/collect", data={"targets": "https://www.sephora.com/product/x-P12345\nA0002\nhttps://unknown.example/x\n",
-                                      "site": "oliveyoung", "images": "1", "review_max": "50"},
+                                      "site": "oliveyoung", "images": "1", "review_max": "50", "review_sort": "useful"},
                     headers={"X-SM-User": "chang"})
         jobs = JobQueue(self.db).recent(10)
         self.assertEqual(sorted(j["site"] for j in jobs), ["oliveyoung", "sephora"])
         self.assertTrue(all(j["params"]["images"] and not j["params"]["reviews"] for j in jobs))
+        self.assertTrue(all(j["params"]["review_sort"] == "useful" for j in jobs))
         self.assertEqual(jobs[0]["created_by"], "chang")
         self.c.post("/search", data={"site": "oliveyoung", "keyword": "선크림", "limit": "10"})
         self.assertEqual(JobQueue(self.db).recent(1)[0]["kind"], "search")

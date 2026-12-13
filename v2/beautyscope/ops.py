@@ -76,14 +76,27 @@ def collect_images(ad, cfg: dict, db: str | Path, target: str, max_height: int =
                           do_merge=do_merge, referer=ad.base_url + "/")
 
 
-def collect_reviews(ad, target: str, since: str | None = None, max_reviews: int = 100) -> tuple[int, int, int]:
-    """(가져온 수, 새로 저장한 수, 전에 모아 둔 수). since 를 주지 않으면 저장된 리뷰에 닿을 때 멈춘다."""
+def collect_reviews(ad, target: str, since: str | None = None, max_reviews: int = 250,
+                    sort: str = "balanced") -> tuple[int, int, int]:
+    """(가져온 수, 새로 저장한 수, 전에 모아 둔 수).
+
+    최신순(latest)이고 since 를 주지 않으면 저장된 리뷰에 닿을 때 멈춘다.
+    유용한순·낮은 평점순·균형 수집(balanced)은 날짜순이 아니므로 since 를 자동 추론하지 않고
+    중복만 건너뛰며 수집한다.
+    """
     gid = ad.parse_id(target)
+    supports_sort = bool(getattr(ad, "supports_review_sort", False))
+    eff_sort = sort if supports_sort else "latest"
     known = None
     if not since:
         known = ad.store.known_review_ids(ad.site, gid) or None
-        since = ad.store.latest_review_date(ad.site, gid)
+        if eff_sort == "latest":
+            since = ad.store.latest_review_date(ad.site, gid)
     # since 를 직접 주면 예전 리뷰를 더 채우는 용도라 저장된 리뷰에서 멈추지 않는다
-    revs = ad.reviews(target if "://" in target else gid, since=since, max_reviews=max_reviews, known_ids=known)
+    tgt = target if "://" in target else gid
+    if supports_sort:
+        revs = ad.reviews(tgt, since=since, max_reviews=max_reviews, known_ids=known, sort=eff_sort)
+    else:
+        revs = ad.reviews(tgt, since=since, max_reviews=max_reviews, known_ids=known)
     added = ad.store.add_reviews(revs)
     return len(revs), added, len(known or ())

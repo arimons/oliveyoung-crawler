@@ -22,8 +22,17 @@
             <label class="chip"><input type="checkbox" name="reviews" value="1" checked><span>리뷰</span></label>
           </div>
           <div class="opt">
+            <label class="opt-label" for="review_sort">리뷰 방식</label>
+            <select id="review_sort" name="review_sort" aria-label="리뷰 정렬 방식">
+              <option value="balanced" selected>균형 (유용·낮은평점·최신)</option>
+              <option value="useful">유용한순</option>
+              <option value="low_rating">낮은 평점순</option>
+              <option value="latest">최신순</option>
+            </select>
+          </div>
+          <div class="opt">
             <label class="opt-label" for="review_max">리뷰 최대</label>
-            <input id="review_max" type="number" name="review_max" value="100" min="1" max="5000" class="w-num">
+            <input id="review_max" type="number" name="review_max" value="250" min="1" max="5000" class="w-num">
           </div>
           <div class="opt">
             <label class="opt-label" for="since">이후만</label>
@@ -38,7 +47,7 @@
         </div>
         <div class="form-foot">
           <button class="btn btn-primary" type="submit">수집 시작</button>
-          <p class="hint">작업 목록에 쌓이고 한 건씩 차례로 받아요. 창을 닫아도 계속 돌아요. 올리브영 리뷰는 비로그인 시 최신순 최대 100개까지 수집돼요(100개 초과는 로그인 필요).</p>
+          <p class="hint">작업 목록에 쌓이고 한 건씩 차례로 받아요. 균형 수집은 유용한순 40% · 낮은 평점순 40% · 최신순 20%(기본 100·100·50)로 가치 있는 리뷰 비중을 높여 받아요.</p>
         </div>
       </form>
 

@@ -257,8 +257,11 @@ class Runner:
         if p.get("reviews", True):
             self._check(job)
             self.q.step(job["id"], "리뷰 받는 중")
-            got, added, known = ops.collect_reviews(ad, pid, since=p.get("since") or None,
-                                                    max_reviews=int(p.get("review_max") or 100))
+            got, added, known = ops.collect_reviews(
+                ad, pid, since=p.get("since") or None,
+                max_reviews=int(p.get("review_max") or 250),
+                sort=p.get("review_sort") or "balanced",
+            )
             result.update(reviews_got=got, reviews_added=added, reviews_before=known,
                           reviews_stop=getattr(ad, "last_review_stop", ""))
         parts = [f"전성분 {'있음' if result['ingredients'] else '없음'}"]
