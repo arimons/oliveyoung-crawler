@@ -1,0 +1,27 @@
+{% set kind_names = {'collect': '수집', 'search': '검색', 'analyze': 'AI 분석'} %}
+{% set status_names = {'queued': '대기', 'running': '진행 중', 'done': '완료', 'failed': '멈춤', 'cancelled': '취소됨'} %}
+{% if not jobs %}<div class="empty">아직 작업이 없어요.</div>{% endif %}
+<div class="jobs">
+{% for j in jobs %}
+  <div class="job">
+    <div class="job-top">
+      <span class="badge {{ {'running':'run','done':'ok','failed':'bad','queued':'','cancelled':'warn'}[j.status] }}">{% if j.status == 'running' %}<span class="dot"></span>{% endif %}{{ status_names[j.status] }}</span>
+      <span class="badge site">{{ site_names.get(j.site, j.site) }}</span>
+      <span class="job-title" title="{{ j.target }}">{{ kind_names.get(j.kind, j.kind) }}{% if j.kind == 'analyze' %} ({{ '상세이미지' if (j.params or {}).get('kind') == 'image' else '리뷰' }}){% endif %} · {{ j.target }}</span>
+      {% if j.status in ('queued', 'running') %}
+      <form class="inline" method="post" action="{{ u('/jobs/' ~ j.id ~ '/cancel') }}" style="margin-left:auto">
+        <input type="hidden" name="back" value="{{ back or ('/analysis' if lane == 'ai' else '/collect') }}">
+        <button class="btn btn-sm" type="submit">취소</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if j.step %}<div class="job-step">{{ j.step }}</div>{% endif %}
+    {% if j.error %}<div class="job-err">{{ j.error }}</div>{% endif %}
+    <div class="faint small mono">{{ (j.created_at or '')[5:16] }}{% if j.created_by %} · {{ j.created_by }}{% endif %}
+      {% if j.status == 'done' and j.kind == 'collect' and j.result is mapping and j.result.product_id %} · <a href="{{ u('/products/' ~ j.site ~ '/' ~ j.result.product_id) }}">상품 보기</a>{% endif %}
+      {% if j.status == 'done' and j.kind == 'search' %} · <a href="{{ u('/products?fsite=' ~ j.site) }}">DB에서 보기</a>{% endif %}
+      {% if j.status == 'done' and j.kind == 'analyze' %} · <a href="{{ u('/report/' ~ j.site ~ '/' ~ j.target) }}">보고서</a>{% endif %}
+    </div>
+  </div>
+{% endfor %}
+</div>

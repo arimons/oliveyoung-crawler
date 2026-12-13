@@ -158,6 +158,25 @@ python -m beautyscope cooldown --clear          # 쉬는 시간 직접 해제
 
 전성분 CSV(`…_ingredients.csv`)는 한 줄에 한 성분이고 `section, order, ingredient` 칸이 있어요. 기획세트처럼 고시 표가 구성품별로 여러 개면 section 에 구성품 이름이 들어가요. `1,2-헥산다이올` 처럼 이름 안의 쉼표와 괄호 안 쉼표는 나누지 않아요.
 
+## 웹 화면 (수집 · DB · AI 분석 보고서, 2026-12-13 추가)
+
+명령줄 대신 화면에서 쓰는 방법입니다. 일정관리(Schedule Manager) 상단바의 "상품 수집기 ↗"가 이 화면을 엽니다.
+
+```bash
+pip install -r requirements.txt -r requirements-web.txt
+python -m beautyscope serve            # http://127.0.0.1:8030
+```
+
+- **수집**: 상품 주소나 상품번호를 한 줄에 하나씩 넣고 "수집 시작". 상품 정보 → 상세 이미지·사진 → 리뷰 순서로 받고, 작업은 뒤에서 한 건씩 차례로 돌아요(창을 닫아도 계속). 검색·랭킹으로 목록만 담을 수도 있어요. 오른쪽에 사이트별 오늘 요청 수와 쉬는 중(쿨다운) 표시가 있어요.
+- **DB**: 저장된 상품을 이름·브랜드·성분으로 찾아요. 상품을 고르면 이어 붙인 상세 이미지, 사진·영상, 전성분 표, 정보 고시, 리뷰 통계와 목록을 봐요. "다시 수집", "내려받기(zip)"도 여기 있어요.
+- **AI 분석 · 보고서**: 상세 이미지 분석과 리뷰 분석을 돌리고, 기본 정보·두 분석·리뷰 통계·전성분·정보 고시를 묶은 보고서를 보거나 `.md`로 내려받아요. 분석 지시문은 화면에서 고칠 수 있고 마지막에 쓴 것이 남아요.
+
+AI 분석은 OpenAI 호환 주소를 씁니다. `beautyscope.json`의 `"ai"` 칸(예시는 `beautyscope.example.json`)에 `base_url`(…/v1 까지)과 `model`을 적거나, 환경변수 `BEAUTYSCOPE_AI_BASE_URL`·`BEAUTYSCOPE_AI_MODEL`·`BEAUTYSCOPE_AI_KEY`로 줍니다. 이미지 분석은 이미지 입력을 받는 모델이어야 해요. 긴 상세 이미지는 1600px 높이 조각으로 나눠 6장씩 보내고, 묶음이 여럿이면 묶음별 메모를 받은 뒤 마지막에 한 번 정리합니다.
+
+- 기본은 `127.0.0.1`에서만 열려요. 이 화면에는 로그인이 없으니 바깥에 직접 열지 말고 일정관리 화면을 거쳐 쓰세요. 일정관리가 `X-Forwarded-Prefix: /tools/collector`를 보내면 모든 주소 앞에 그 경로가 붙어요.
+- 작업 기록·분석 결과·설정은 같은 SQLite 파일(`data/beautyscope.db`)의 `jobs`·`analyses`·`settings` 표에 들어가요. 서버가 꺼지면 돌던 작업은 다음에 켤 때 "중단됨"으로 표시돼요.
+- 서버에 상시로 띄우는 예시는 `deploy/beautyscope-web.service`에 있어요.
+
 ## 테스트 (인터넷 없이)
 
 ```bash

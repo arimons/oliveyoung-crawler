@@ -1,0 +1,201 @@
+"""웹 화면 · 작업 줄 · AI 분석 · 보고서. 네트워크와 실제 AI 서버 없이 돈다."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+try:
+    from fastapi.testclient import TestClient
+    HAS_WEB = True
+except ImportError:  # 웹 패키지를 안 깐 곳에서는 웹 테스트만 건너뛴다
+    HAS_WEB = False
+
+from PIL import Image
+
+from beautyscope import ai, report
+from beautyscope.jobs import JobQueue, Runner
+from beautyscope.models import Product, Review
+from beautyscope.store import Store
+
+
+def seed(tmp: Path) -> str:
+    db = str(tmp / "data" / "t.db")
+    s = Store(db)
+    s.upsert_product(Product(site="oliveyoung", product_id="A0001", url="https://www.oliveyoung.co.kr/x",
+                             name="테스트 선크림", brand="달바", price=25000, currency="KRW", rating=4.8,
+                             review_count=1200, ingredients="정제수, 나이아신아마이드, 글리세린",
+                             detail_images=["https://x/1.jpg", "https://x/2.jpg"],
+                             notice=[{"title": "고시", "items": {"용량": "50ml", "모든 성분": "정제수"}}]))
+    s.upsert_product(Product(site="sephora", product_id="P99", url="https://www.sephora.com/p", name="Serum",
+                             brand="IOPE", price=95, currency="USD"))
+    s.add_reviews([Review(site="oliveyoung", product_id="A0001", review_id=str(i), text=f"좋아요 {i}",
+                          date=f"2026-12-{i + 1:02d}", rating=5 if i % 2 else 4) for i in range(5)])
+    folder = tmp / "data" / "images" / "oliveyoung" / "A0001"
+    (folder / "pieces").mkdir(parents=True)
+    for i in range(2):
+        Image.new("RGB", (800, 1200), (240, 240 - i * 40, 240)).save(folder / "pieces" / f"{i:03d}.jpg")
+    Image.new("RGB", (800, 2400)).save(folder / "A0001_part1.jpg")
+    (folder / "images.json").write_text(json.dumps({
+        "pieces": [{"index": i, "url": "", "file": f"pieces/{i:03d}.jpg", "status": "ok"} for i in range(2)],
+        "merged": ["A0001_part1.jpg"], "gallery": []}), encoding="utf-8")
+    return db
+
+
+class FakeChat:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, messages, max_tokens=4000):
+        self.calls.append(messages)
+        return "<think>생각</think>## 요약\n- 보습 3~5일 지속\n- **핵심 성분**: 나이아신아마이드"
+
+
+class JobsAndAI(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = seed(self.tmp)
+        self.cfgp = self.tmp / "cfg.json"
+        self.cfgp.write_text(json.dumps({"ai": {"base_url": "http://ai/v1", "model": "m"}}), encoding="utf-8")
+        self.q = JobQueue(self.db)
+
+    def test_queue_claim_cancel_and_interrupted(self):
+        a = self.q.add("collect", "oliveyoung", "A0001", {})
+        b = self.q.add("analyze", "oliveyoung", "A0001", {"kind": "image"})
+        self.assertEqual(self.q.claim("ai")["id"], b)
+        self.q.cancel(a)
+        self.assertEqual(self.q.get(a)["status"], "cancelled")
+        self.assertIsNone(self.q.claim("net"))
+        self.assertEqual(self.q.reset_interrupted(), 1)
+        self.assertEqual(self.q.get(b)["status"], "failed")
+
+    def test_image_and_review_analysis_saved(self):
+        chat = FakeChat()
+        r = Runner(self.q, self.db, str(self.cfgp), ai_chat=chat)
+        for kind in ("image", "review"):
+            jid = self.q.add("analyze", "oliveyoung", "A0001", {"kind": kind})
+            r.run(self.q.claim("ai"))
+            job = self.q.get(jid)
+            self.assertEqual(job["status"], "done", job)
+        img = self.q.latest_analysis("oliveyoung", "A0001", "image")
+        self.assertNotIn("<think>", img["result"])
+        self.assertIn("3-5일", img["result"])
+        self.assertGreater(img["meta"]["chunks"], 0)
+        # 이미지가 실제로 실려 갔는지
+        sent = chat.calls[0][-1]["content"]
+        self.assertTrue(any(part.get("type") == "image_url" for part in sent))
+        rev = self.q.latest_analysis("oliveyoung", "A0001", "review")
+        self.assertEqual(rev["meta"]["reviews_used"], 5)
+
+    def test_analysis_fails_kindly_without_product(self):
+        r = Runner(self.q, self.db, str(self.cfgp), ai_chat=FakeChat())
+        jid = self.q.add("analyze", "oliveyoung", "NOPE", {"kind": "review"})
+        r.run(self.q.claim("ai"))
+        self.assertEqual(self.q.get(jid)["status"], "failed")
+
+    def test_report_markdown(self):
+        s = Store(self.db)
+        from beautyscope import analyze
+        md = report.build_markdown(s.get_product("oliveyoung", "A0001"), analyze.stats(s, "oliveyoung", "A0001"),
+                                   {"result": "이미지 결과", "model": "m", "created_at": "2026-12-13 10:00:00", "meta": {}},
+                                   None)
+        self.assertTrue(md.startswith("# "))
+        self.assertIn("나이아신아마이드", md)
+        self.assertIn("이미지 결과", md)
+        self.assertNotIn("~", md)
+        html = report.md_to_html(md)
+        self.assertIn("<h2>", html)
+
+    def test_ai_config_env_override(self):
+        import os
+        os.environ["BEAUTYSCOPE_AI_MODEL"] = "other"
+        try:
+            self.assertEqual(ai.ai_config({"ai": {"base_url": "http://x/v1/", "model": "m"}}).model, "other")
+        finally:
+            del os.environ["BEAUTYSCOPE_AI_MODEL"]
+        self.assertEqual(ai.ai_config({"ai": {"base_url": "http://x/v1/"}}).base_url, "http://x/v1")
+        self.assertFalse(ai.ai_config({}).ready)
+
+
+@unittest.skipUnless(HAS_WEB, "fastapi 없음")
+class WebPages(unittest.TestCase):
+    def setUp(self):
+        from beautyscope.web import create_app
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = seed(self.tmp)
+        cfg = self.tmp / "cfg.json"
+        cfg.write_text("{}", encoding="utf-8")
+        self.app = create_app(self.db, str(cfg), start_workers=False)
+        self.c = TestClient(self.app)
+
+    def test_pages_render(self):
+        for path in ("/collect", "/products", "/products/oliveyoung/A0001", "/products/oliveyoung/A0001?tab=reviews",
+                     "/products/oliveyoung/A0001?tab=ingredients", "/products/oliveyoung/A0001?tab=notice",
+                     "/products/oliveyoung/A0001?tab=gallery", "/products/sephora/P99",
+                     "/analysis", "/analysis?sel=oliveyoung:A0001", "/report/oliveyoung/A0001",
+                     "/jobs?lane=net", "/jobs?lane=ai", "/api/jobs", "/api/status"):
+            r = self.c.get(path)
+            self.assertEqual(r.status_code, 200, path)
+        page = self.c.get("/products/oliveyoung/A0001").text
+        self.assertIn("A0001_part1.jpg", page)
+        self.assertIn("25,000원", page)
+        self.assertIn("AI 서버 주소가 아직", self.c.get("/analysis").text)
+
+    def test_root_redirects_and_prefix(self):
+        r = self.c.get("/", follow_redirects=False)
+        self.assertEqual(r.headers["location"], "/collect")
+        r = self.c.get("/", headers={"X-Forwarded-Prefix": "/tools/collector"}, follow_redirects=False)
+        self.assertEqual(r.headers["location"], "/tools/collector/collect")
+        page = self.c.get("/collect", headers={"X-Forwarded-Prefix": "/tools/collector"}).text
+        self.assertIn('href="/tools/collector/products"', page)
+        self.assertIn("← 일정관리", page)
+        # 이상한 접두사는 무시
+        r = self.c.get("/", headers={"X-Forwarded-Prefix": "//evil.example"}, follow_redirects=False)
+        self.assertEqual(r.headers["location"], "/collect")
+
+    def test_collect_form_queues_jobs(self):
+        self.c.post("/collect", data={"targets": "https://www.sephora.com/product/x-P12345\nA0002\nhttps://unknown.example/x\n",
+                                      "site": "oliveyoung", "images": "1", "review_max": "50"},
+                    headers={"X-SM-User": "chang"})
+        jobs = JobQueue(self.db).recent(10)
+        self.assertEqual(sorted(j["site"] for j in jobs), ["oliveyoung", "sephora"])
+        self.assertTrue(all(j["params"]["images"] and not j["params"]["reviews"] for j in jobs))
+        self.assertEqual(jobs[0]["created_by"], "chang")
+        self.c.post("/search", data={"site": "oliveyoung", "keyword": "선크림", "limit": "10"})
+        self.assertEqual(JobQueue(self.db).recent(1)[0]["kind"], "search")
+
+    def test_analysis_form_saves_prompt(self):
+        self.c.post("/analysis/oliveyoung/A0001", data={"kind": "image", "prompt_image": "내 지시문"})
+        q = JobQueue(self.db)
+        self.assertEqual(q.setting("prompt_image"), "내 지시문")
+        self.assertEqual(q.recent(1)[0]["params"], {"kind": "image", "prompt": "내 지시문"})
+        self.c.post("/analysis/prompt/reset", data={"kind": "image"})
+        self.assertEqual(q.setting("prompt_image"), ai.DEFAULT_IMAGE_PROMPT)
+
+    def test_files_are_confined(self):
+        self.assertEqual(self.c.get("/files/oliveyoung/A0001/A0001_part1.jpg").status_code, 200)
+        self.assertEqual(self.c.get("/files/oliveyoung/A0001/../../../t.db").status_code, 404)
+        self.assertEqual(self.c.get("/files/oliveyoung/A0001/%2e%2e/%2e%2e/%2e%2e/t.db").status_code, 404)
+        self.assertEqual(self.c.get("/files/nosite/A0001/x.jpg").status_code, 404)
+
+    def test_downloads(self):
+        r = self.c.get("/report/oliveyoung/A0001/download")
+        self.assertIn("테스트 선크림", r.content.decode("utf-8"))
+        r = self.c.get("/products/oliveyoung/A0001/export.zip")
+        import io, zipfile
+        names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+        self.assertIn("oliveyoung_A0001_report.md", names)
+        self.assertIn("oliveyoung_A0001_reviews.csv", names)
+
+    def test_cancel_and_cooldown(self):
+        q = JobQueue(self.db)
+        jid = q.add("collect", "oliveyoung", "A0001", {})
+        self.c.post(f"/jobs/{jid}/cancel", data={"back": "/collect"})
+        self.assertEqual(q.get(jid)["status"], "cancelled")
+        Store(self.db).set_cooldown("oliveyoung", 2, "test")
+        self.assertIn("쉬는 중", self.c.get("/collect").text)
+        self.c.post("/cooldown/oliveyoung/clear")
+        self.assertIsNone(Store(self.db).cooldown("oliveyoung"))
+
+
+if __name__ == "__main__":
+    unittest.main()

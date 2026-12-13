@@ -1,0 +1,5 @@
+# 웹 화면(serve 명령)에만 필요: pip install -r requirements.txt -r requirements-web.txt
+fastapi>=0.110
+uvicorn>=0.29
+jinja2>=3.1
+python-multipart>=0.0.9

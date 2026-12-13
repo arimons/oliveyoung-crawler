@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}AI 분석 · 상품 수집기{% endblock %}
+{% block body %}
+{% if not ai_conf.ready %}
+<div class="notice-box">AI 서버 주소가 아직 설정되지 않았어요. 설정 파일(beautyscope.json)의 "ai" 칸에 주소와 모델을 적으면 분석을 돌릴 수 있어요. 보고서는 AI 분석 없이도 만들어져요.</div>
+{% endif %}
+<div class="split">
+  <section class="panel">
+    <form method="get" action="{{ u('/analysis') }}" style="margin-bottom:12px">
+      <input type="search" name="q" value="{{ q }}" placeholder="상품 찾기" style="width:100%">
+    </form>
+    <div class="plist">
+      {% for it in items %}
+      <a class="pitem {{ 'on' if sel and sel.site == it.site and sel.pid == it.product_id }}" href="{{ u('/analysis') }}?sel={{ it.site }}:{{ it.product_id|urlencode }}&q={{ q|urlencode }}">
+        {% if it.image_url %}<img class="thumb" src="{{ it.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb"></span>{% endif %}
+        <span style="min-width:0">
+          <span class="t" style="display:block">{{ it.name or it.product_id }}</span>
+          <span class="m">
+            <span class="badge site">{{ site_names.get(it.site, it.site) }}</span>
+            {% if it.analysed.image %}<span class="badge ok">이미지 분석</span>{% endif %}
+            {% if it.analysed.review %}<span class="badge ok">리뷰 분석</span>{% endif %}
+          </span>
+        </span>
+      </a>
+      {% else %}
+      <div class="empty">저장된 상품이 없어요.</div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div style="display:grid;gap:12px;align-content:start">
+  {% if not sel %}
+    <section class="panel"><div class="empty">왼쪽에서 상품을 고르면 상세 이미지와 리뷰를 AI로 분석하고 보고서로 묶을 수 있어요.</div></section>
+  {% else %}
+    {% set p = sel.p %}
+    <section class="panel">
+      <div class="panel-head">
+        <span class="badge site">{{ site_names.get(sel.site, sel.site) }}</span>
+        <h2 style="min-width:0">{{ p.name or sel.pid }}</h2>
+        <div class="end">
+          <a class="btn btn-primary btn-sm" href="{{ u('/report/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) }}">보고서 보기</a>
+          <a class="btn btn-sm" href="{{ u('/report/' ~ sel.site ~ '/' ~ (sel.pid|urlencode) ~ '/download') }}">.md 내려받기</a>
+        </div>
+      </div>
+      <div class="facts">
+        <span>상세 이미지 <b class="num">{{ sel.merged|length or sel.pieces|length }}</b>장{% if not sel.merged and not sel.pieces and sel.gallery %} (사진 <b class="num">{{ sel.gallery|length }}</b>장으로 분석){% endif %}</span>
+        <span>저장된 리뷰 <b class="num">{{ sel.stats.review_count }}</b>개</span>
+        <span>전성분 <b class="num">{{ sel.ingredients|length }}</b>개</span>
+      </div>
+      <form method="post" action="{{ u('/analysis/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) }}" style="margin-top:12px">
+        <details class="prompt">
+          <summary>분석 지시문 고치기</summary>
+          <div class="field" style="margin-top:8px">
+            <label for="pi">상세 이미지 분석 지시문</label>
+            <textarea class="code" id="pi" name="prompt_image" rows="8">{{ prompts.image }}</textarea>
+          </div>
+          <div class="field">
+            <label for="pr">리뷰 분석 지시문</label>
+            <textarea class="code" id="pr" name="prompt_review" rows="8">{{ prompts.review }}</textarea>
+          </div>
+          <p class="hint">고친 지시문은 다음 분석에도 그대로 쓰여요.</p>
+        </details>
+        <div class="row" style="margin-top:12px">
+          <button class="btn btn-primary" type="submit" name="kind" value="both" {{ 'disabled' if not ai_conf.ready }}>둘 다 분석</button>
+          <button class="btn" type="submit" name="kind" value="image" {{ 'disabled' if not ai_conf.ready }}>상세 이미지만</button>
+          <button class="btn" type="submit" name="kind" value="review" {{ 'disabled' if not ai_conf.ready or not sel.stats.review_count }}>리뷰만</button>
+          {% if ai_conf.model %}<span class="faint small">모델 {{ ai_conf.model }}</span>{% endif %}
+        </div>
+      </form>
+      <div class="row no-print" style="margin-top:8px">
+        <form class="inline" method="post" action="{{ u('/analysis/prompt/reset') }}"><input type="hidden" name="kind" value="image"><input type="hidden" name="back" value="/analysis?sel={{ sel.site }}:{{ sel.pid|urlencode }}"><button class="btn btn-sm" type="submit">이미지 지시문 처음대로</button></form>
+        <form class="inline" method="post" action="{{ u('/analysis/prompt/reset') }}"><input type="hidden" name="kind" value="review"><input type="hidden" name="back" value="/analysis?sel={{ sel.site }}:{{ sel.pid|urlencode }}"><button class="btn btn-sm" type="submit">리뷰 지시문 처음대로</button></form>
+      </div>
+    </section>
+
+    {% for kind, label, a in [('image', '상세 이미지 분석', sel.img_analysis), ('review', '리뷰 분석', sel.rev_analysis)] %}
+    <section class="panel">
+      <div class="panel-head"><h2>{{ label }}</h2></div>
+      {% if a %}
+        <div class="analysis-meta mono">{{ a.created_at[:16] }} · {{ a.model }}{% if a.meta.chunks %} · 이미지 조각 {{ a.meta.chunks }}개{% endif %}{% if a.meta.reviews_used %} · 리뷰 {{ a.meta.reviews_used }}/{{ a.meta.reviews_total }}개 사용{% endif %}{% if a.meta.truncated %} · 일부만 분석{% endif %}</div>
+        <div class="prose">{{ md(a.result)|safe }}</div>
+      {% else %}
+        <div class="empty">아직 분석하지 않았어요.</div>
+      {% endif %}
+    </section>
+    {% endfor %}
+  {% endif %}
+
+    <section class="panel">
+      <div class="panel-head"><h2>분석 작업</h2></div>
+      <div data-jobs="ai">{% set lane = 'ai' %}{% include "_jobs.html" %}</div>
+    </section>
+  </div>
+</div>
+{% endblock %}

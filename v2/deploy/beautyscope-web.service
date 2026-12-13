@@ -1,0 +1,16 @@
+# apsim-01 사용자 서비스 예시: ~/.config/systemd/user/beautyscope-web.service 로 복사한 뒤
+#   systemctl --user daemon-reload && systemctl --user enable --now beautyscope-web
+#   (로그아웃 뒤에도 돌게: sudo loginctl enable-linger $USER)
+# 경로는 실제 설치 위치에 맞게 고친다.
+[Unit]
+Description=beautyscope 상품 수집기 웹 화면 (127.0.0.1:8030)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Developer/oliveyoung-crawler/v2
+ExecStart=%h/Developer/oliveyoung-crawler/v2/.venv/bin/python -m beautyscope --db data/beautyscope.db --config beautyscope.json serve --host 127.0.0.1 --port 8030
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

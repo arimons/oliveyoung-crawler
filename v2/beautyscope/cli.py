@@ -18,12 +18,11 @@ import json
 import logging
 import sys
 import time
-from dataclasses import fields
 from pathlib import Path
 
-from . import analyze
+from . import analyze, ops
 from .blocking import BlockedError, DailyCapReached, RateLimitedError, is_queue_page, page_title, thin_page_reason
-from .http import Fetcher, FetchSettings
+from .http import FetchSettings
 from .sites import ADAPTERS, site_for_url
 from .sites.base import SiteAdapter
 from .store import Store
@@ -31,26 +30,14 @@ from .store import Store
 log = logging.getLogger("beautyscope")
 
 
-def load_config(path: str) -> dict:
-    p = Path(path)
-    if not p.exists():
-        return {}
-    return json.loads(p.read_text(encoding="utf-8"))
-
-
-def fetch_settings(cfg: dict, override: dict | None = None) -> FetchSettings:
-    allowed = {f.name for f in fields(FetchSettings)}
-    vals = {k: v for k, v in (cfg.get("fetch") or {}).items() if k in allowed}
-    vals.update(override or {})
-    return FetchSettings(**vals)
+load_config = ops.load_config
+fetch_settings = ops.fetch_settings
 
 
 def make_adapter(args, settings: FetchSettings | None = None, session=None):
     cfg = load_config(args.config)
-    store = Store(args.db)
-    cls = ADAPTERS[args.site]
-    fetcher = Fetcher(cls.site, store, settings or fetch_settings(cfg), session=session)
-    return cls(fetcher, store, cfg.get(cls.site) or {}, allow_browser=not args.no_browser)
+    return ops.adapter_for(args.site, args.db, cfg, allow_browser=not args.no_browser,
+                           settings=settings or fetch_settings(cfg), session=session)
 
 
 def _print(obj) -> None:
@@ -261,8 +248,7 @@ def cmd_ranking(args) -> int:
 
 def cmd_product(args) -> int:
     ad = make_adapter(args)
-    p = ad.product(args.target, details=not args.basic)
-    ad.store.upsert_product(p)
+    p = ops.save_product(ad, args.target, details=not args.basic)
     _print(p.to_dict())
     if not args.basic:
         n_ing = len(analyze.split_ingredients(p.ingredients))
@@ -279,29 +265,13 @@ def cmd_product(args) -> int:
 
 
 def cmd_images(args) -> int:
-    from . import images
-    from dataclasses import replace
     cfg = load_config(args.config)
     ad = make_adapter(args)
-    gid = ad.parse_id(args.target)
-    row = ad.store.get_product(ad.site, gid)
-    def has_images(r) -> bool:
-        return bool(r and (r.get("detail_images") or (r.get("extra") or {}).get("gallery_images")))
-    if args.refresh or not has_images(row):
-        p = ad.product(args.target if "://" in args.target else gid)
-        ad.store.upsert_product(p)
-        row = ad.store.get_product(ad.site, gid)
-    if not has_images(row):
+    m = ops.collect_images(ad, cfg, args.db, args.target, max_height=args.max_height, do_merge=not args.no_merge,
+                           refresh=args.refresh, interval=args.interval, out_dir=args.out_dir)
+    if m is None:
         print("이미지 주소를 못 찾았어요. data/debug/ 에 저장된 응답을 보내 주세요.", file=sys.stderr)
         return 1
-    # 이미지 서버는 요청 수가 많아 간격을 짧게 두고, 하루 한도는 '<사이트>_img' 로 따로 센다
-    base = fetch_settings(cfg)
-    st = replace(base, min_interval=min(base.min_interval, args.interval), jitter=min(base.jitter, 0.5),
-                 daily_cap=max(base.daily_cap, 3000))
-    img_fetcher = Fetcher(ad.site + "_img", ad.store, st)
-    root = Path(args.out_dir) if args.out_dir else Path(args.db).parent / "images"
-    m = images.collect(img_fetcher, ad.site, row, root, max_height=args.max_height,
-                       do_merge=not args.no_merge, referer=ad.base_url + "/")
     ok = sum(1 for r in m["pieces"] if r["file"])
     g_ok = sum(1 for r in m["gallery"] if r["file"])
     print(f"상세 조각 {ok}/{len(m['pieces'])}장, 이어 붙인 파일 {len(m['merged'])}개, "
@@ -313,18 +283,10 @@ def cmd_images(args) -> int:
 
 def cmd_reviews(args) -> int:
     ad = make_adapter(args)
-    gid = ad.parse_id(args.target)
-    known = None
-    since = args.since
-    if not since:
-        known = ad.store.known_review_ids(ad.site, gid) or None
-        since = ad.store.latest_review_date(ad.site, gid)
-        if known:
-            print(f"이미 모아 둔 리뷰 {len(known)}개가 있어서, 그보다 새 리뷰만 가져옵니다.", file=sys.stderr)
-    # --since 를 직접 주면 예전 리뷰를 더 채우는 용도라 저장된 리뷰에서 멈추지 않는다
-    revs = ad.reviews(args.target if "://" in args.target else gid, since=since, max_reviews=args.max, known_ids=known)
-    added = ad.store.add_reviews(revs)
-    print(f"가져온 리뷰 {len(revs)}개, 새로 저장 {added}개", file=sys.stderr)
+    got, added, known = ops.collect_reviews(ad, args.target, since=args.since, max_reviews=args.max)
+    if known and not args.since:
+        print(f"이미 모아 둔 리뷰 {known}개가 있어서, 그보다 새 리뷰만 가져왔습니다.", file=sys.stderr)
+    print(f"가져온 리뷰 {got}개, 새로 저장 {added}개", file=sys.stderr)
     return 0
 
 
@@ -379,6 +341,19 @@ def cmd_cooldown(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    try:
+        import uvicorn
+        from .web import create_app
+    except ImportError as e:
+        print(f"웹 화면에 필요한 패키지가 없어요({e.name}). pip install -r requirements-web.txt 를 먼저 해 주세요.")
+        return 2
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"주의: {args.host} 로 열면 다른 컴퓨터에서도 로그인 없이 들어올 수 있어요. 보통은 127.0.0.1 로 두고 일정관리 화면을 거쳐 쓰세요.")
+    uvicorn.run(create_app(args.db, args.config), host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="beautyscope", description="화장품 상품/리뷰 수집기")
     ap.add_argument("--db", default="data/beautyscope.db", help="SQLite 파일 위치")
@@ -424,6 +399,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export"); p.add_argument("target"); p.add_argument("--out-dir", default="exports")
     p.set_defaults(func=cmd_export)
     p = sub.add_parser("cooldown"); p.add_argument("--clear", action="store_true"); p.set_defaults(func=cmd_cooldown)
+    p = sub.add_parser("serve", help="웹 화면 띄우기 (수집 · DB · AI 분석 보고서)")
+    p.add_argument("--host", default="127.0.0.1", help="기본은 이 컴퓨터 안에서만 열림")
+    p.add_argument("--port", type=int, default=8030)
+    p.set_defaults(func=cmd_serve)
     return ap
 
 

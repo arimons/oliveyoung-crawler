@@ -50,8 +50,13 @@ class Store:
     def __init__(self, path: str | Path = "data/beautyscope.db"):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(self.path))
+        # 웹 화면과 작업 줄이 같은 파일을 여러 연결로 함께 쓰므로, 잠겨 있으면 잠깐 기다리고 WAL 로 읽기를 막지 않는다
+        self.db = sqlite3.connect(str(self.path), timeout=30)
         self.db.row_factory = sqlite3.Row
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.DatabaseError:
+            pass
         self.db.executescript(SCHEMA)
         have = {r[1] for r in self.db.execute("PRAGMA table_info(products)")}
         for col, typ in ADDED_PRODUCT_COLUMNS.items():
@@ -88,6 +93,24 @@ class Store:
             except (TypeError, ValueError):
                 pass
         return d
+
+    def list_products(self, q: str = "", site: str = "", ingredient: str = "", limit: int = 200) -> list[dict]:
+        """화면 목록용. 이름·브랜드·상품번호에 q, 전성분에 ingredient 가 들어간 상품. 저장된 리뷰 수를 붙인다."""
+        where, args = [], []
+        if site:
+            where.append("p.site = ?"); args.append(site)
+        if q:
+            where.append("(p.name LIKE ? OR p.brand LIKE ? OR p.product_id LIKE ?)")
+            args += [f"%{q}%"] * 3
+        if ingredient:
+            where.append("p.ingredients LIKE ?"); args.append(f"%{ingredient}%")
+        sql = ("SELECT p.site, p.product_id, p.name, p.brand, p.price, p.currency, p.rating, p.review_count, "
+               "p.image_url, p.updated_at, (p.ingredients IS NOT NULL AND p.ingredients != '') AS has_ingredients, "
+               "(p.detail_images IS NOT NULL AND p.detail_images NOT IN ('', '[]')) AS has_detail_images, "
+               "(SELECT COUNT(*) FROM reviews r WHERE r.site = p.site AND r.product_id = p.product_id) AS saved_reviews "
+               "FROM products p" + (" WHERE " + " AND ".join(where) if where else "") +
+               " ORDER BY p.updated_at DESC LIMIT ?")
+        return [dict(r) for r in self.db.execute(sql, (*args, limit)).fetchall()]
 
     # ── 리뷰 ─────────────────────────────────────────
     def add_reviews(self, reviews: Iterable[Review]) -> int:
