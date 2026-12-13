@@ -1,0 +1,64 @@
+"""상세 이미지를 AI 에 보낼 때 자르는 자리: 섹션 경계 → 여백 → 그냥 자르기."""
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from beautyscope import ai
+
+
+def _text_band(img, top, bottom, color=(0, 0, 0)):
+    """글자처럼 흩어진 점으로 채운 띠 (여백 행이 생기지 않게 줄마다 점을 찍는다)."""
+    d = ImageDraw.Draw(img)
+    rnd = random.Random(top)
+    for y in range(top, bottom):
+        for _ in range(12):
+            x = rnd.randrange(0, img.width - 6)
+            d.line((x, y, x + 5, y), fill=color)
+
+
+class FindCutTest(unittest.TestCase):
+    def test_prefers_section_boundary(self):
+        img = Image.new("RGB", (600, 2400), "white")
+        ImageDraw.Draw(img).rectangle((0, 1400, 600, 2400), fill=(230, 120, 160))
+        _text_band(img, 0, 1400)
+        _text_band(img, 1400, 2400, color=(255, 255, 255))
+        cut, why = ai.find_cut(img, 1000, 2000)
+        self.assertEqual(why, "section")
+        self.assertEqual(cut, 1400)
+
+    def test_falls_back_to_blank_gap(self):
+        img = Image.new("RGB", (600, 2400), "white")
+        _text_band(img, 0, 1700)
+        _text_band(img, 1740, 2400)
+        cut, why = ai.find_cut(img, 1000, 2000)
+        self.assertEqual(why, "blank")
+        self.assertTrue(1700 <= cut <= 1740, cut)
+
+    def test_hard_cut_when_nothing_found(self):
+        img = Image.new("RGB", (600, 2400), "white")
+        _text_band(img, 0, 2400)
+        self.assertEqual(ai.find_cut(img, 1000, 2000), (2000, "hard"))
+
+
+class ImageChunksTest(unittest.TestCase):
+    def test_chunks_stay_under_limit_and_cover_everything(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = []
+            for i, color in enumerate([(255, 255, 255), (240, 200, 210), (200, 230, 255), (255, 255, 255)]):
+                im = Image.new("RGB", (860, 1500), color)
+                _text_band(im, 100, 1400)
+                f = Path(d) / f"{i:03d}.jpg"
+                im.save(f)
+                files.append(f)
+            stats = {}
+            chunks = list(ai.image_chunks(files, width=1000, max_height=2000, overlap=120, limit=50, stats=stats))
+        self.assertTrue(all(c.height <= 2000 for c in chunks))
+        self.assertEqual(stats.get("hard", 0), 0)              # 조각 경계의 배경색 차이나 여백에서 잘림
+        self.assertEqual(sum(c.height for c in chunks), 6000)  # 겹치지 않고 빠짐없이
+
+
+if __name__ == "__main__":
+    unittest.main()

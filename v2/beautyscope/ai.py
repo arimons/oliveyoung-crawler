@@ -7,9 +7,10 @@
   {base_url}/openai/deployments/{model}/chat/completions?api-version=…(responses 로 부르면 400, Tiumate 코어 2026-12-10 확인),
   나머지 gpt 계열은 {base_url}/openai/responses, gemini 계열은 {base_url}/v1beta/models/{model}:generateContent.
   주소·열쇠는 base_url_env / api_key_env 에 적은 환경변수에서 읽고, env_file 을 주면 그 파일에서 그 이름들만 읽는다.
-- 상세 이미지는 화면 순서대로 이어 붙인 긴 그림을 AI 가 글자를 읽을 수 있는 높이로 겹치게 잘라 보낸다.
+- 상세 이미지는 화면 순서대로 이어 붙인 긴 그림을 GPT 입력 한도(긴 변 2048px) 바로 아래 높이 안에서,
+  배경색이 바뀌는 섹션 경계나 여백에서 잘라 보낸다(image_chunks).
   한 번에 보낼 장 수를 넘으면 묶음마다 '보이는 내용 옮겨 적기'를 먼저 하고, 마지막에 그 메모를 모아 정리한다.
-- 기본 프롬프트는 예전 수집기(frontend/static/js/app.js)에서 쓰던 것을 그대로 가져왔다. 화면에서 고쳐 쓸 수 있다.
+- 기본 프롬프트는 제형 연구원 관점(전성분·임상 수치·RTB, 리뷰는 사용 체감만)으로 2026-12-13에 새로 썼다. 화면에서 고쳐 쓸 수 있다.
 """
 from __future__ import annotations
 
@@ -23,61 +24,95 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable, Iterator
 
-DEFAULT_REVIEW_PROMPT = """당신은 화장품 마케팅 전문가입니다. 아래 리뷰 데이터를 보고 다음을 분석해주세요:
+DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래 리뷰에서 제형 개발에 참고할 '사용 체감'만 골라 정리하세요.
 
-1. 고객이 가장 선호하는 제품 특징
-2. 개선이 필요한 부분
-3. 리뷰에서 반복적으로 등장하는 핵심 키워드
-4. 마케팅 메시지에 활용 가능한 표현이나 문구
-5. 제품 경쟁력 포인트 요약
+[버릴 것]
+배송, 포장·파손, 가격·할인·행사, 선물·쇼핑 경험, 재구매 의사만 있는 글, 체험단·광고 문구,
+"좋아요", "잘 쓰고 있어요"처럼 무엇이 좋은지 없는 칭찬. 이런 리뷰는 분석에 쓰지 마세요.
 
-각 항목을 명확한 제목과 함께 글머리 기호(•)를 사용한 목록 형식으로 정리해주세요.
-표는 사용하지 마세요.
-요청한 분석만 제공하고, 추가 제안이나 질문은 하지 마세요."""
+[모을 것]
+발림성·퍼짐, 텍스처·점도, 흡수 속도, 마무리감(촉촉·보송·매트·윤광), 끈적임·유분감,
+보습 지속·속건조, 밀림·뭉침·때처럼 밀림, 백탁·회끼·톤업 정도, 메이크업 궁합(베이스 전후, 화장 지속),
+자극(따가움·눈시림·트러블), 효능 체감(진정·결·톤·탄력을 실제로 느꼈는지, 언제부터), 향,
+계절·피부타입에 따른 차이. 괄호 안 피부 정보가 있으면 함께 봅니다.
 
-DEFAULT_IMAGE_PROMPT = """당신은 화장품 연구원입니다. 제품 상세 이미지를 분석하여 다음 5가지 핵심 정보를 추출해주세요.
+[출력 형식]
+## 한 줄 요약
+이 제품의 제형 체감을 두 문장 이내로.
 
-**1. 원포인트 (One-Point)**
-• 제품을 한마디로 정의하는 메인 카피나 슬로건
-• 가장 강조하고 있는 핵심 컨셉
+## 긍정 체감
+### 항목 이름 (언급 약 N건)
+• 무엇이 어떻게 좋은지 한 줄
+• "리뷰 원문 짧은 인용" (피부 정보가 있으면 함께)
 
-**2. 임상 (Clinical)**
-• 효능/효과를 객관적으로 입증하는 임상 시험 결과를 **누락없이** 모두 추출
-• 구체적인 수치(%, 개선율, 만족도, 배 증가 등)가 있다면 **반드시 포함**
-• **시간 정보 필수**: "사용 전", "사용 직후", "즉시", "1회 사용 후", "X일 후", "X주 후", "X개월 사용" 등 측정 시점이 명시된 경우 **반드시 함께 기록**
-• 예시: "사용 2주 후 주름 개선 87%", "즉시 보습력 120% 증가", "4주 사용 후 탄력 개선"
-• "검증된", "테스트 완료", "임상 실험", "피부과 테스트" 등의 문구 확인
-• ⚠️ **제외**: 단순 가격, 용량, 할인율, 세트 구성 등 판매 정보는 제외
+## 부정 체감
+긍정과 같은 형식. 소수 의견이어도 제형 문제(밀림, 백탁, 자극 등)면 남기고 '소수'라고 표시하세요.
 
-**3. 제형기술 (Formulation Technology)**
-• 제형의 특징 (텍스처, 발림성, 흡수력, 마무리감 등)
-• 적용된 특수 공법이나 기술 (리포좀, 마이크로 공법, 발효 기술 등)
-• 피부 전달 기술이나 흡수 관련 기술
+## 피부타입·조건별 차이
+리뷰에 근거가 있을 때만 씁니다. 없으면 이 절을 빼세요.
 
-**4. 소재 (Material)**
-• 제품의 핵심 성분 (히알루론산, 레티놀, 비타민 등)
-• 특허 성분, 독자 개발 원료 등 차별화된 소재 정보
-• 성분의 효능이나 원산지 정보
+## 제형 개발 시사점
+위 체감에서 끌어낸 3-5개. 각 항목에 근거가 된 체감 항목을 괄호로 붙이세요.
 
-**5. 리뷰 (Review)**
-• 상세 페이지 내에 판매자가 선별하여 포함시킨 'Best 리뷰'나 '사용자 후기' 내용
-• 실제 사용자의 목소리로 강조된 포인트
+맨 끝에 "분석에 쓴 리뷰 약 N개 / 노이즈로 뺀 리뷰 약 N개"를 한 줄로 적으세요.
 
-**주의사항:**
-- 제품명, 가격, 용량, 1+1 구성 등 단순 판매 정보는 제외하세요.
-- 수치는 '효능 입증'과 관련된 것만 기록하세요.
-- 각 항목은 글머리 기호(•)로 정리해주세요.
-- 표는 사용하지 마세요.
-- 분석이 불가능한 항목은 "정보 없음"으로 표시하세요."""
+[규칙]
+- 리뷰에 있는 내용만 씁니다. 추측하거나 일반론을 덧붙이지 마세요.
+- 언급 수는 대략으로 세고, 많이 언급된 항목부터 씁니다.
+- 인용은 원문을 고치지 말고 짧게 자릅니다.
+- 표는 쓰지 말고, 요청한 내용 밖의 제안이나 질문은 하지 마세요."""
+
+DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상세 페이지 이미지(와 주어진 경우 전성분)를 읽고,
+이 제품이 무엇을 주장하고 그 근거가 무엇인지를 연구원 관점에서 정리하세요.
+
+## 1. 핵심 컨셉
+• 메인 카피·슬로건(보이는 그대로)
+• 겨냥하는 피부 고민과 사용 장면
+
+## 2. 임상·효능 수치
+효능 근거를 빠짐없이 한 줄씩 적으세요. 각 줄에 보이는 만큼 다음을 함께 씁니다.
+• 수치(%, 배, 개선율 등)와 항목 — 원문 그대로
+• 측정 시점(사용 직후, 1회 사용 후, N주 후 등)
+• 시험 방식: 기기 측정 / 전문가 평가 / 자가 설문(만족도) 중 무엇인지
+• 대상 수, 시험 기관, 시험 기간, 각주 조건
+• 기능성 심사·보고(미백·주름·자외선 차단 SPF/PA 등), 피부 자극·민감 테스트, 비건 등 인증
+설문 만족도는 기기 측정과 구분해 '(설문)'으로 표시하세요.
+
+## 3. RTB (주장 → 근거)
+제품의 주요 효능 주장마다 그것을 믿을 근거를 짝지어 적으세요.
+• 주장 → 근거(성분·함량, 기술·특허, 임상 수치 중 무엇인지)
+• 페이지에 근거가 보이지 않는 주장은 "근거 표시 없음"이라고 적으세요.
+
+## 4. 제형과 기술
+• 제형 타입(크림, 젤크림, 에멀전, 에센스, 오일, 밤, 스틱, 쿠션 등)과 텍스처·마무리 묘사
+• 특허·독자 공법, 전달 기술(캡슐, 리포좀, 발효 등)
+• 선케어라면 무기·유기·혼합 자차 여부(페이지나 전성분으로 확인되는 것만)
+
+## 5. 핵심 소재
+• 강조 성분과 함량 표기(%, ppm 등), 특허·독자 원료, 원산지
+• 전성분이 주어졌다면: 강조 성분이 전성분 몇 번째쯤에 있는지, 전성분에서 눈에 띄는 점
+  (베이스 구성, 자외선 차단 성분, 주요 유화·점증 계열, 향료·알레르기 유발 표시 성분 등)
+
+## 6. 연구원 메모
+• 주장과 전성분·근거 사이에서 확인해 볼 점(예: 강조 성분이 전성분 뒤쪽에 있음, 수치의 시험 조건이 약함)
+• 벤치마크로 참고할 만한 점
+2-4줄로 짧게.
+
+[규칙]
+- 이미지와 전성분에 보이는 것만 씁니다. 수치·성분명은 원문 그대로 옮기고, 추측하지 마세요.
+- 가격, 용량, 할인, 세트 구성 같은 판매 정보는 빼세요.
+- 각 항목은 글머리 기호(•)로 쓰고 표는 쓰지 마세요.
+- 해당 내용이 없는 절은 "정보 없음"이라고만 쓰세요."""
 
 # 이미지 묶음이 여러 개일 때 묶음마다 먼저 하는 일. 마지막 정리는 사용자의 프롬프트로 한다.
 NOTE_PROMPT = """다음 이미지들은 한 화장품의 상품 상세 페이지를 위에서 아래로 자른 것 중 {part}번째 묶음({total}개 중)입니다.
 이 묶음에 보이는 문구 가운데 아래에 해당하는 것을 빠짐없이, 보이는 그대로 옮겨 적으세요.
 - 메인 카피·슬로건, 핵심 컨셉
-- 임상·시험 결과 (수치와 측정 시점, 시험 기관·대상 수가 보이면 함께)
-- 제형·기술·공법 설명
-- 성분·원료 이름과 그 설명
-- 페이지에 실린 사용 후기
+- 임상·효능 수치와 그 조건(측정 시점, 시험 방식, 대상 수, 시험 기관, 각주의 작은 글씨까지)
+- 기능성·인증 표시(미백·주름·SPF/PA, 피부 자극 테스트 등)
+- 효능 주장과 그 근거로 내세운 성분·기술
+- 제형·텍스처·공법 설명
+- 성분·원료 이름과 함량 표기, 그 설명
 가격, 용량, 할인, 세트 구성 같은 판매 정보는 빼세요. 해당 내용이 없으면 '없음'이라고만 쓰세요. 해석하거나 덧붙이지 마세요."""
 
 
@@ -90,9 +125,9 @@ class AIConfig:
     extra_body: dict = field(default_factory=dict)   # 예: {"chat_template_kwargs": {"enable_thinking": false}}
     images_per_call: int = 6         # 한 번에 보낼 이미지 조각 수
     image_width: int = 1000          # 조각 폭(px). 넓으면 줄인다
-    chunk_height: int = 1600         # 조각 높이(px). 이 정도면 작은 글자도 읽힌다
-    overlap: int = 120               # 조각끼리 겹치는 높이 (줄이 잘려 빠지지 않게)
-    max_chunks: int = 60             # 상품 하나에서 보낼 최대 조각 수
+    chunk_height: int = 2000         # 조각 최대 높이(px). GPT 긴 변 한도 2048 바로 아래
+    overlap: int = 120               # 경계를 못 찾아 그냥 자를 때만 겹치는 높이
+    max_chunks: int = 200            # 상품 하나에서 보낼 최대 조각 수 (안전장치)
     review_chars: int = 30000        # 리뷰 분석에 넣을 최대 글자 수
     max_tokens: int = 4000
     api: str = "openai"              # "openai"(OpenAI 호환) 또는 "internal"(사내 AI Studio)
@@ -283,11 +318,56 @@ def _jpeg_data_url(img) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def image_chunks(files: list[Path], width: int = 1000, chunk_height: int = 1600, overlap: int = 120,
-                 limit: int = 60) -> Iterator:
-    """조각 그림들을 세로로 이어 붙였다고 보고, 폭을 맞춘 뒤 chunk_height 높이로 겹치게 잘라 낸다.
-    긴 그림 전체를 메모리에 올리지 않도록 아래로 흘려 보내며 자른다."""
+# 경계 찾기 기준. 행을 폭 _PROBE_W 로 줄여서 본다.
+_PROBE_W = 64
+_SECTION_JUMP = 28    # 위아래 행의 배경색(행 색의 중앙값) 차이(0-255)가 이보다 크면 섹션 경계
+_FLAT_SPREAD = 12     # 한 행 안 밝기 차이가 이보다 작으면 글자 없는 여백 행
+_FLAT_RUN = 6         # 여백 행이 이만큼 이어져야 자를 자리로 본다
+
+
+def _row_profile(img):
+    """행마다 (배경색, 밝기 편차). 배경색은 행 색의 채널별 중앙값이라 흩어진 글자에 흔들리지 않는다."""
+    small = img.resize((_PROBE_W, img.height))
+    px = list(small.getdata())
+    mid = _PROBE_W // 2
+    rows = []
+    for y in range(img.height):
+        row = px[y * _PROBE_W:(y + 1) * _PROBE_W]
+        bg = tuple(sorted(c[k] for c in row)[mid] for k in range(3))
+        lum = [(r * 3 + g * 6 + b) // 10 for r, g, b in row]
+        rows.append((bg, max(lum) - min(lum)))
+    return rows
+
+
+def find_cut(img, lo: int, hi: int) -> tuple[int, str]:
+    """[lo, hi] 안에서 자를 행과 이유. 섹션 경계(배경색이 확 바뀜) → 여백 행 → 없으면 hi.
+    아래쪽(hi 쪽) 후보를 고른다. 조각 수를 줄이고 한 장에 최대한 담기 위해서다."""
+    rows = _row_profile(img.crop((0, lo - 1, img.width, hi + 1)))
+    best_jump, flat_run, best_flat = None, 0, None
+    for i in range(1, len(rows)):
+        (prev, _), (cur, spread) = rows[i - 1], rows[i]
+        if sum(abs(a - b) for a, b in zip(prev, cur)) / 3 >= _SECTION_JUMP:
+            best_jump = lo - 1 + i
+        flat_run = flat_run + 1 if spread < _FLAT_SPREAD else 0
+        if flat_run >= _FLAT_RUN:
+            best_flat = lo - 1 + i - flat_run // 2     # 여백 띠의 가운데
+    if best_jump is not None and best_jump <= hi:
+        return best_jump, "section"
+    if best_flat is not None and best_flat <= hi:
+        return best_flat, "blank"
+    return hi, "hard"
+
+
+def image_chunks(files: list[Path], width: int = 1000, max_height: int = 2000, overlap: int = 120,
+                 limit: int = 200, stats: dict | None = None) -> Iterator:
+    """조각 그림들을 세로로 이어 붙였다고 보고, 한 장이 max_height 를 넘지 않게 잘라 낸다.
+    GPT 계열은 긴 변 2048px 안쪽이면 줄이지 않고 읽으므로 그보다 조금 작게 둔다(예전 수집기 ai_service 2000px).
+    자르는 자리는 예전 수집기처럼 배경색이 확 바뀌는 섹션 경계를 먼저 찾고(product_detail_crawler
+    _split_images_by_context), 없으면 글자 없는 여백 행, 그것도 없으면 max_height 에서 겹치게 자른다.
+    섹션·여백에서 자르면 문장이 끊기지 않으니 겹치지 않는다. 긴 그림 전체를 메모리에 올리지 않고 흘려 보낸다."""
     from PIL import Image
+    min_height = max_height // 2       # 이보다 짧게는 자르지 않는다 (조각이 너무 잘게 나뉘지 않게)
+    stats = stats if stats is not None else {}
     buf = None
     made = 0
     for f in files:
@@ -305,14 +385,18 @@ def image_chunks(files: list[Path], width: int = 1000, chunk_height: int = 1600,
             w = max(buf.width, piece.width)
             joined = Image.new("RGB", (w, buf.height + piece.height), "white")
             joined.paste(buf, (0, 0))
-            joined.paste(piece, (0, buf.height))
+            joined.paste(piece, ((w - piece.width) // 2, buf.height))
             buf = joined
-        while buf.height >= chunk_height + overlap:
-            yield buf.crop((0, 0, buf.width, chunk_height))
+        while buf.height > max_height:
+            cut, why = find_cut(buf, min_height, max_height)
+            stats[why] = stats.get(why, 0) + 1
+            yield buf.crop((0, 0, buf.width, cut))
             made += 1
             if made >= limit:
+                stats["truncated"] = True
                 return
-            buf = buf.crop((0, chunk_height - overlap, buf.width, buf.height))
+            back = overlap if why == "hard" else 0
+            buf = buf.crop((0, cut - back, buf.width, buf.height))
     if buf is not None and made < limit and buf.height > overlap:
         yield buf
 
@@ -356,7 +440,8 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
         raise ValueError("받아 둔 이미지가 없어요. 수집에서 '상세 이미지'를 켜고 먼저 받아 주세요.")
     progress("이미지 자르는 중")
     if source == "detail":
-        chunks = list(image_chunks(files, conf.image_width, conf.chunk_height, conf.overlap, conf.max_chunks))
+        cuts: dict = {}
+        chunks = list(image_chunks(files, conf.image_width, conf.chunk_height, conf.overlap, conf.max_chunks, cuts))
     else:
         chunks = _gallery_images(files, max(conf.image_width, conf.chunk_height), conf.max_chunks)
     if not chunks:
@@ -364,17 +449,21 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     n = max(1, conf.images_per_call)
     batches = [chunks[i:i + n] for i in range(0, len(chunks), n)]
     head = f"상품: {_product_line(product)}\n\n"
+    ings = " ".join((product.get("ingredients") or "").split())
+    tail = f"\n\n[전성분]\n{ings}" if ings else "\n\n[전성분]\n수집되지 않음"
     meta = {"source": source, "files": len(files), "chunks": len(chunks), "calls": 0,
             "truncated": len(chunks) >= conf.max_chunks}
+    if source == "detail":
+        meta["cuts"] = {k: v for k, v in cuts.items() if k != "truncated"}
 
     def content(text: str, imgs: list) -> list[dict]:
         return [{"type": "text", "text": text}] + [
-            {"type": "image_url", "image_url": {"url": _jpeg_data_url(im)}} for im in imgs]
+            {"type": "image_url", "image_url": {"url": _jpeg_data_url(im), "detail": "high"}} for im in imgs]
 
     if len(batches) == 1:
         progress(f"이미지 {len(chunks)}장 읽는 중")
         meta["calls"] = 1
-        return chat_fn([{"role": "user", "content": content(head + prompt, batches[0])}]), meta
+        return chat_fn([{"role": "user", "content": content(head + prompt + tail, batches[0])}]), meta
 
     notes = []
     for i, b in enumerate(batches, 1):
@@ -386,7 +475,8 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     progress("묶음 메모를 모아 정리하는 중")
     final = chat_fn([{"role": "user", "content":
                       head + "아래는 이 상품의 상세 페이지를 위에서부터 묶음별로 옮겨 적은 메모입니다. "
-                             "이 메모만 근거로 다음 요청에 답하세요.\n\n" + prompt + "\n\n---\n\n" + "\n\n".join(notes)}])
+                             "이 메모와 아래 전성분만 근거로 다음 요청에 답하세요.\n\n" + prompt + tail
+                             + "\n\n---\n\n" + "\n\n".join(notes)}])
     meta["calls"] += 1
     meta["notes"] = notes
     return final, meta
@@ -420,6 +510,6 @@ def analyze_reviews(chat_fn: Callable, conf: AIConfig, product: dict, reviews: l
             f" ({stats.get('oldest') or '?'} - {stats.get('latest') or '?'})."
             + (f" 평점 분포: {dist}." if dist else "") + "\n\n")
     progress(f"리뷰 {used}개 읽는 중")
-    out = chat_fn([{"role": "system", "content": "You are a helpful assistant that analyzes product reviews."},
+    out = chat_fn([{"role": "system", "content": "당신은 화장품 제형 연구원을 돕는 리뷰 분석가입니다. 한국어로 답합니다."},
                    {"role": "user", "content": head + prompt + "\n\nReviews:\n" + text}])
     return out, {"reviews_total": len(reviews), "reviews_used": used}
