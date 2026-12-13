@@ -228,6 +228,9 @@ class Sephora(SiteAdapter):
         p.image_url = gallery[0] if gallery else ""
         p.extra.update({"sku": sku, "gallery_images": gallery,
                         "highlights": [h.get("name") if isinstance(h, dict) else h for h in cur.get("highlights") or []]})
+        videos = self.videos(html)
+        if videos:
+            p.extra["videos"] = videos
         p.extra["review_key_found"] = bool(self.config.get("bv_passkey") or _passkey(html))
         if p.rating is None or p.review_count is None:     # 화면 글자에서 (예: "4.6 out of 5 stars", "322 reviews")
             text = soup.get_text(" ", strip=True)[:60000]
@@ -272,15 +275,32 @@ class Sephora(SiteAdapter):
                     src = d.get("imageUrl") or d.get("image1500") or d.get("image450") or ""
                     if src:
                         urls.append(_zoom(_abs(src)))
-        if not urls and sku:
-            # JSON 을 못 찾으면 페이지 글자 안의 사진 주소를 그대로 모은다 (main 먼저, 그다음 av-01, av-02 …)
-            found = {}
-            for m in SKU_IMG_RE.finditer(html):
-                if m.group(1) == sku:
-                    found.setdefault(m.group(2).lower(), None)
-            names = sorted(found, key=lambda n: (n != "main", n))
-            urls = [f"{self.base_url}/productimages/sku/s{sku}-{n}-zoom.jpg" for n in names]
+        if sku:
+            # 페이지 글자 안의 같은 상품 사진도 더한다. 예전 수집기가 캐러셀(사진 눌렀을 때 열리는 확대 보기)에서
+            # 모으던 사진이 main, av-01, av-02 … 이고, JSON 목록에 빠진 것이 있어도 여기서 채워진다.
+            found = []
+            for m in re.finditer(r"/productimages/sku/s" + re.escape(sku) + r"-[A-Za-z0-9\-]+\.(?:jpg|jpeg|png|webp)", html.replace("\\/", "/"), re.I):
+                u = _zoom(self.base_url + m.group(0))
+                if re.search(r"-(main|av-\d+)-zoom\.", u, re.I) and u not in found:
+                    found.append(u)
+            found.sort(key=lambda u: (0, 0) if "-main-" in u else (1, int(re.search(r"-av-(\d+)", u).group(1))))
+            urls += [u for u in found if u not in urls]
         return dedupe(urls)
+
+    @staticmethod
+    def videos(html: str) -> list[str]:
+        """캐러셀에 같이 나오는 상품 영상 주소 (예전 sephora.py 와 같은 방식으로 페이지 글자에서 찾음). 영상 파일은 받지 않고 주소만 저장."""
+        out: list[str] = []
+        cands = [m.group(1) for m in re.finditer(r'"(?:embedUrl|contentUrl|videoUrl|video_url|videoFile|filePath)"\s*:\s*"((?:[^"\\]|\\.)+)"', html, re.I)]
+        cands += [m.group(0) for m in re.finditer(r'https?:(?:\\?/){2}[^"\'<>\s]+?(?:\.mp4|\.m3u8|youtube\.com/(?:watch|embed|shorts)[^"\'<>\s]*|youtu\.be/[^"\'<>\s]+|vimeo\.com/[^"\'<>\s]+|players\.brightcove\.net/[^"\'<>\s]+)', html, re.I)]
+        for c in cands:
+            u = _abs(c.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&"))
+            low = u.lower()
+            if not low.startswith("http") or not any(t in low for t in (".mp4", ".m3u8", "youtube.com", "youtu.be", "vimeo.com", "brightcove")):
+                continue
+            if u not in out:
+                out.append(u)
+        return out[:10]
 
     # ── 리뷰 (Bazaarvoice) ──────────────────────────────
     def review_key(self, pid: str, sku: str = "", use_browser: bool = True) -> str:

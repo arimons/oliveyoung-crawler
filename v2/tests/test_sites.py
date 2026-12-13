@@ -355,6 +355,23 @@ class LatestMacFixTest(unittest.TestCase):
         self.assertTrue(out["reviews_need_sign_in"])
 
 
+class SephoraCarouselTest(unittest.TestCase):
+    """예전 수집기의 캐러셀 사진(main, av-01 …)과 영상 주소를 HTTP 로 받은 페이지에서 모은다."""
+
+    def test_gallery_union_and_videos(self):
+        sp = bare(Sephora)
+        cur = {"skuImages": {"imageUrl": "/productimages/sku/s2966935-main-zoom.jpg"},
+               "alternateImages": [{"imageUrl": "/productimages/sku/s2966935-av-01-zoom.jpg"}]}
+        html = ('<img src="/productimages/sku/s2966935-av-03-hero-300.jpg">'
+                '{"x":"https:\\/\\/www.sephora.com\\/productimages\\/sku\\/s2966935-av-02-zoom.jpg"}'
+                '<img src="/productimages/sku/s2966935+sw.jpg"><img src="/productimages/sku/s1111111-av-05-zoom.jpg">'
+                '{"videoUrl":"https:\\/\\/cdn.example.com\\/v\\/stem.mp4"}')
+        g = sp.gallery_images(html, "2966935", cur)
+        self.assertEqual([u.rsplit("/", 1)[1] for u in g],
+                         ["s2966935-main-zoom.jpg", "s2966935-av-01-zoom.jpg", "s2966935-av-02-zoom.jpg", "s2966935-av-03-zoom.jpg"])
+        self.assertEqual(Sephora.videos(html), ["https://cdn.example.com/v/stem.mp4"])
+
+
 class GalleryDownloadTest(unittest.TestCase):
     def test_collect_gallery_without_merge(self):
         from beautyscope import images

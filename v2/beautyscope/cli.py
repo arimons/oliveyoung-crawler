@@ -271,6 +271,8 @@ def cmd_product(args) -> int:
         gallery = p.extra.get("gallery_images") or []
         if gallery:
             print(f"상품 사진 {len(gallery)}장", file=sys.stderr)
+        if p.extra.get("videos"):
+            print(f"상품 영상 주소 {len(p.extra['videos'])}개 (extra.videos, 파일은 안 받음)", file=sys.stderr)
         if p.detail_images or gallery:
             print(f"이미지 받기: python -m beautyscope --site {p.site} images {p.product_id}", file=sys.stderr)
     return 0
