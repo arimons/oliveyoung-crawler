@@ -257,10 +257,15 @@ def cmd_product(args) -> int:
 def cmd_reviews(args) -> int:
     ad = make_adapter(args)
     gid = ad.parse_id(args.target)
-    since = args.since or ad.store.latest_review_date(ad.site, gid)
-    if since and not args.since:
-        print(f"이미 {since} 까지 모아 둔 리뷰가 있어서 그 이후만 가져옵니다.", file=sys.stderr)
-    revs = ad.reviews(gid, since=since, max_reviews=args.max)
+    known = None
+    since = args.since
+    if not since:
+        known = ad.store.known_review_ids(ad.site, gid) or None
+        since = ad.store.latest_review_date(ad.site, gid)
+        if known:
+            print(f"이미 모아 둔 리뷰 {len(known)}개가 있어서, 그보다 새 리뷰만 가져옵니다.", file=sys.stderr)
+    # --since 를 직접 주면 예전 리뷰를 더 채우는 용도라 저장된 리뷰에서 멈추지 않는다
+    revs = ad.reviews(gid, since=since, max_reviews=args.max, known_ids=known)
     added = ad.store.add_reviews(revs)
     print(f"가져온 리뷰 {len(revs)}개, 새로 저장 {added}개", file=sys.stderr)
     return 0

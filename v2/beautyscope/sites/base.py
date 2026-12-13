@@ -32,8 +32,11 @@ class SiteAdapter(ABC):
         """상품 상세 정보."""
 
     @abstractmethod
-    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300) -> list[Review]:
-        """리뷰 (최신순, since=YYYY-MM-DD 이후만)."""
+    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
+                known_ids: Optional[set] = None) -> list[Review]:
+        """리뷰 (최신순, since=YYYY-MM-DD 이후만).
+
+        known_ids 를 주면 이미 저장된 리뷰에 닿는 순간 멈춘다 (최신순이라 그 아래는 이미 모은 것)."""
 
     def ranking(self, limit: int = 20) -> list[Product]:
         raise NotImplementedError(f"{self.site} 는 랭킹을 지원하지 않아요.")

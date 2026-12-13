@@ -667,18 +667,21 @@ class OliveYoung(SiteAdapter):
         return p
 
     # ── 리뷰 ──────────────────────────────────────────
-    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300) -> list[Review]:
+    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
+                known_ids: Optional[set] = None) -> list[Review]:
         gid = self.parse_id(product_id)
         api = self.config.get("review_api", DEFAULT_REVIEW_API)
         if api:
-            return self._reviews_http(gid, api, since, max_reviews)
+            return self._reviews_http(gid, api, since, max_reviews, known_ids)
         if not self.allow_browser:
             raise RuntimeError(
                 "리뷰 데이터 주소(review_api)를 꺼 두었어요. beautyscope.json 에서 review_api 를 지우거나 브라우저 사용을 허용하세요."
             )
-        return self._reviews_browser(gid, since, max_reviews)
+        out = self._reviews_browser(gid, since, max_reviews)
+        return [r for r in out if not known_ids or r.review_id not in known_ids]
 
-    def _reviews_http(self, gid: str, api: dict, since: Optional[str], max_reviews: int) -> list[Review]:
+    def _reviews_http(self, gid: str, api: dict, since: Optional[str], max_reviews: int,
+                      known_ids: Optional[set] = None) -> list[Review]:
         out: list[Review] = []
         seen: set[str] = set()
         page = int(api.get("first_page", 1))
@@ -712,11 +715,18 @@ class OliveYoung(SiteAdapter):
                 if not seen:
                     self._save_list_response(r.text, "review_api")
                 break
+            reached_known = False
             for rv in batch:
                 seen.add(rv.review_id)
+                if known_ids and rv.review_id in known_ids:
+                    reached_known = True   # 최신순이라 여기부터 아래는 이미 모은 리뷰
+                    break
                 if since and rv.date and rv.date < since:
                     continue
                 out.append(rv)
+            if reached_known:
+                log.info("이미 저장된 리뷰에 닿아서 멈춰요.")
+                break
             if len(out) >= max_reviews:
                 break
             dates = [rv.date for rv in batch if rv.date]

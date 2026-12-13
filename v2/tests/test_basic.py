@@ -317,6 +317,21 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual(len(oy.reviews("A000001004727", max_reviews=40)), 25)
         self.assertEqual([c[2]["json"].get("cursorId") for c in sess.calls], [None, 72507464, 72507183])
 
+    def test_rerun_stops_at_saved_reviews(self):
+        # 다시 돌리면 이미 저장된 리뷰에 닿는 순간 멈춘다. 그 위에 새로 달린 것만 가져온다
+        st = tmp_store()
+        def page(ids):
+            return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                                                   "createdDateTime": "2026-12-13", "reviewScore": 5} for i in ids]}})
+        # 최신순: 새 리뷰 3개(503-501) 다음에 이미 저장된 500 부터
+        sess = FakeSession([FakeResp(200, page([503, 502, 501, 500, 499, 498, 497, 496, 495, 494])),
+                            FakeResp(200, page(range(493, 483, -1)))])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        known = {str(i) for i in range(460, 501)}
+        revs = oy.reviews("A000001004727", since="2026-12-13", max_reviews=40, known_ids=known)
+        self.assertEqual([r.review_id for r in revs], ["503", "502", "501"])
+        self.assertEqual(len(sess.calls), 1)   # 저장된 리뷰에 닿아서 다음 묶음은 부르지 않음
+
     def test_same_day_reviews_newest_first(self):
         from beautyscope.models import Review
         st = tmp_store()

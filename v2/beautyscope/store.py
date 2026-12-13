@@ -84,6 +84,12 @@ class Store:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def known_review_ids(self, site: str, product_id: str) -> set:
+        rows = self.db.execute(
+            "SELECT review_id FROM reviews WHERE site=? AND product_id=?", (site, product_id)
+        ).fetchall()
+        return {r[0] for r in rows}
+
     def latest_review_date(self, site: str, product_id: str) -> Optional[str]:
         r = self.db.execute(
             "SELECT MAX(date) FROM reviews WHERE site=? AND product_id=?", (site, product_id)
