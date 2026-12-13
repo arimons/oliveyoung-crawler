@@ -22,8 +22,9 @@ from bs4 import BeautifulSoup
 
 from ..models import Product, Review
 from .base import SiteAdapter
-from .common import (dedupe, deep_find, embedded_json, keep_newer, ld_products, powerreviews_reviews,
-                     powerreviews_rollup, price_value, save_debug, split_inci, strip_tags, to_int)
+from .common import (browser_capture_urls, dedupe, deep_find, embedded_json, keep_newer, ld_products, load_site_keys,
+                     powerreviews_reviews, powerreviews_rollup, price_value, save_debug, save_site_keys, split_inci,
+                     strip_tags, to_int)
 
 log = logging.getLogger("beautyscope.ulta")
 
@@ -195,9 +196,12 @@ class Ulta(SiteAdapter):
 
     # ── 리뷰 (PowerReviews) ─────────────────────────────
     def _review_keys(self, pid: str, product_id: str) -> tuple[str, str]:
-        key = self.config.get("pr_api_key") or ""
-        merchant = str(self.config.get("pr_merchant_id") or "")
+        saved = load_site_keys(self.site)
+        key = self.config.get("pr_api_key") or saved.get("pr_api_key") or ""
+        merchant = str(self.config.get("pr_merchant_id") or saved.get("pr_merchant_id") or "")
+        found_new = False
         if not (key and merchant):
+            found_new = True
             html = getattr(self, "_page_html", "")
             if not html:
                 src = product_id if product_id.startswith("http") else self.product_url(pid)
@@ -205,11 +209,19 @@ class Ulta(SiteAdapter):
             m1, m2 = PR_KEY_RE.search(html), PR_MERCHANT_RE.search(html)
             key = key or (m1.group(1) if m1 else "")
             merchant = merchant or (m2.group(1) if m2 else "")
+        if not (key and merchant) and self.allow_browser and hasattr(self, "http") and self.http is not None:
+            src = product_id if product_id.startswith("http") else self.product_url(pid)
+            log.info("리뷰 서비스 값을 글자에서 못 찾아서, 화면 없는 브라우저로 상품 페이지를 한 번 열어 찾아요.")
+            for u in browser_capture_urls(src, "powerreviews.com"):
+                mk, mm = re.search(r"apikey=(" + UUID + ")", u, re.I), re.search(r"/m/(\d{3,9})/", u)
+                key, merchant = key or (mk.group(1) if mk else ""), merchant or (mm.group(1) if mm else "")
+                if key and merchant:
+                    break
         if not (key and merchant):
-            raise RuntimeError(
-                "얼타 리뷰 서비스(PowerReviews)의 공개 열쇠(apikey)·가게 번호를 페이지에서 찾지 못했어요. 평소 크롬에서 "
-                "상품 리뷰를 열고 개발자 도구 Network 에서 display.powerreviews.com 요청 주소를 보면 /m/<가게 번호>/ 와 "
-                "apikey=<열쇠> 가 있어요. beautyscope.json 의 ulta.pr_merchant_id, ulta.pr_api_key 에 적어 주세요.")
+            hint = "" if self.allow_browser else " --no-browser 를 빼고 다시 돌리면 화면 없는 브라우저로 한 번 열어서 찾아요."
+            raise RuntimeError("얼타 리뷰 서비스(PowerReviews)의 공개 열쇠·가게 번호를 페이지에서 못 찾았어요." + hint)
+        if found_new:
+            save_site_keys(self.site, {"pr_api_key": key, "pr_merchant_id": merchant})
         return key, merchant
 
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,

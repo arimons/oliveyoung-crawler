@@ -11,8 +11,11 @@
 
 아직 맥에서 확인할 것
 - 크롬 흉내 HTTP 로 상품 페이지가 열리는지 (Akamai 차단 여부).
-- 리뷰: 세포라는 Bazaarvoice 리뷰 서비스를 쓴다. 공개용 열쇠(passkey)를 페이지에서 찾고, 못 찾으면
-  beautyscope.json 의 sephora.bv_passkey 에 적는다 (개발자 도구 Network 에서 reviews.json 요청의 passkey= 값).
+- 리뷰: 세포라는 Bazaarvoice 리뷰 서비스를 쓴다. 공개용 열쇠(passkey)는 수집기가 스스로 찾는다
+  (상품 페이지 → 페이지 스크립트 → 브라우저 허용 시 화면이 보내는 리뷰 요청 주소). 찾으면 data/site_keys.json 에 저장.
+  2026-12-13 맥: --no-browser 로는 페이지·스크립트에서 못 찾았음(그래서 브라우저 단계 추가).
+- 2026-12-13 맥: 페이지 JSON 에서 평점·리뷰 수가 비어 나옴 → 화면 글자, 리뷰 서비스 통계 순으로 채운다.
+- 세포라 상품 설명은 글이라 '상세 설명 이미지'는 없다(0장이 정상). 사진은 extra.gallery_images.
 """
 from __future__ import annotations
 
@@ -26,15 +29,16 @@ from bs4 import BeautifulSoup
 
 from ..models import Product, Review
 from .base import SiteAdapter
-from .common import (bazaarvoice_reviews, bazaarvoice_stats, dedupe, deep_find, deep_find_dict, embedded_json,
-                     keep_newer, ld_products, price_value, save_debug, split_inci, strip_tags, to_int)
+from .common import (KEY_PATTERNS, bazaarvoice_reviews, bazaarvoice_stats, browser_capture_urls, dedupe, deep_find,
+                     deep_find_dict, embedded_json, keep_newer, ld_products, load_site_keys, price_value, save_debug,
+                     save_site_keys, script_urls, split_inci, strip_tags, to_int)
 
 log = logging.getLogger("beautyscope.sephora")
 
 PID_RE = re.compile(r"(?:^|[-/])(P\d{4,8})(?:$|[?#/&])")
 BARE_RE = re.compile(r"^P\d{4,8}$")
 SKU_IMG_RE = re.compile(r"/productimages/sku/s(\d{5,9})-([a-z0-9\-]+?)(?:-zoom|-\d+)?\.(?:jpg|jpeg|png|webp)", re.I)
-PASSKEY_RE = re.compile(r"""passkey["']?\s*[:=]\s*["']([A-Za-z0-9]{20,60})["']""")
+PASSKEY_RE = KEY_PATTERNS["passkey"]
 # Bazaarvoice 가 사이트마다 주는 설정 스크립트 (여기에 공개 열쇠 passkey 가 들어 있다)
 BV_SCRIPT_RE = re.compile(r"""https?://(?:apps|display)\.(?:ugc\.)?bazaarvoice\.com/[^"'\s<>]+?\.js""")
 
@@ -81,11 +85,35 @@ class Sephora(SiteAdapter):
 
     # ── 검색 ─────────────────────────────────────────
     def search(self, keyword: str, limit: int = 20) -> list[Product]:
-        r = self.http.get(f"{self.base_url}/search?keyword={quote(keyword)}", referer=self.base_url + "/")
+        url = f"{self.base_url}/search?keyword={quote(keyword)}"
+        r = self.http.get(url, referer=self.base_url + "/")
         items = self.products_from_html(r.text)
         if not items:
+            # 2026-12-13 맥: 검색 페이지가 2.5KB 짜리 작은 응답(화면이 뜬 뒤 목록을 따로 불러오는 형태로 보임)
             save_debug(self.site, "search", r.text)
+            if self.allow_browser:
+                items = self._search_browser(url)
         return items[:limit]
+
+    def _search_browser(self, url: str) -> list[Product]:
+        from ..browser import BrowserSession
+        with BrowserSession(locale="en-US") as b:
+            b.goto(url, wait=5)
+            html = b.rendered_html()
+            items = self.products_from_html(html)
+            seen = {p.product_id for p in items}
+            for c in b.captured:                 # 화면이 따로 불러온 목록 JSON
+                for p in self.products_from_html("<script type=\"application/json\">" + json.dumps(c.payload).replace("</", "<\\/") + "</script>"):
+                    if p.product_id not in seen:
+                        seen.add(p.product_id)
+                        items.append(p)
+            if not items:                         # 마지막으로 화면의 상품 링크
+                for m in re.finditer(r'href="(/product/[^"]*?-(P\d{4,8})[^"]*)"', html):
+                    if m.group(2) not in seen:
+                        seen.add(m.group(2))
+                        items.append(Product(site=self.site, product_id=m.group(2), url=self.base_url + m.group(1),
+                                             currency="USD"))
+        return items
 
     def products_from_html(self, html: str) -> list[Product]:
         out, seen = [], set()
@@ -126,7 +154,15 @@ class Sephora(SiteAdapter):
         p = self.parse_product(pid, r.text, sku)
         if not p.name:
             save_debug(self.site, "product", r.text)
-        self._pk_cache = self.config.get("bv_passkey") or _passkey(r.text)
+        self._page = (pid, r.text)
+        if p.rating is None or p.review_count is None:
+            # 페이지 JSON 에 평점·리뷰 수가 없으면 리뷰 서비스 통계에서 (요청 1번, 열쇠를 브라우저 없이 찾을 수 있을 때)
+            pk = self.review_key(pid, sku, use_browser=False)
+            if pk:
+                st = self.review_stats(pid, pk)
+                p.rating = p.rating if p.rating is not None else st.get("rating")
+                p.review_count = p.review_count if p.review_count is not None else st.get("review_count")
+                p.extra["rating_source"] = "bazaarvoice"
         return p
 
     def parse_product(self, pid: str, html: str, sku: str = "") -> Product:
@@ -192,6 +228,12 @@ class Sephora(SiteAdapter):
         p.extra.update({"sku": sku, "gallery_images": gallery,
                         "highlights": [h.get("name") if isinstance(h, dict) else h for h in cur.get("highlights") or []]})
         p.extra["review_key_found"] = bool(self.config.get("bv_passkey") or _passkey(html))
+        if p.rating is None or p.review_count is None:     # 화면 글자에서 (예: "4.6 out of 5 stars", "322 reviews")
+            text = soup.get_text(" ", strip=True)[:60000]
+            m = re.search(r"(\d(?:\.\d+)?)\s*out of 5 stars", text)
+            n = re.search(r"([\d,.]+K?)\s+Reviews?\b", text, re.I)
+            p.rating = p.rating if p.rating is not None else (_float(m.group(1)) if m else None)
+            p.review_count = p.review_count if p.review_count is not None else (to_int(n.group(1)) if n else None)
         return p
 
     @staticmethod
@@ -240,32 +282,67 @@ class Sephora(SiteAdapter):
         return dedupe(urls)
 
     # ── 리뷰 (Bazaarvoice) ──────────────────────────────
-    def _passkey(self, html: str = "") -> str:
-        pk = self.config.get("bv_passkey") or _passkey(html)
-        if not pk:
-            raise RuntimeError(
-                "세포라 리뷰 서비스(Bazaarvoice)의 공개 열쇠(passkey)를 찾지 못했어요. 평소 크롬에서 상품 리뷰를 열고 "
-                "개발자 도구 Network 에서 'reviews.json' 요청 주소의 passkey= 값을 beautyscope.json 의 "
-                "sephora.bv_passkey 에 적어 주세요.")
-        return pk
+    def review_key(self, pid: str, sku: str = "", use_browser: bool = True) -> str:
+        """리뷰 서비스 공개 열쇠(passkey)를 스스로 찾는다. 순서: 설정 → 저장된 값 → 상품 페이지 → 페이지 스크립트 → 브라우저."""
+        pk = self.config.get("bv_passkey") or getattr(self, "_pk_cache", "") or load_site_keys(self.site).get("bv_passkey")
+        if pk:
+            self._pk_cache = pk
+            return pk
+        page = getattr(self, "_page", None)
+        html = page[1] if page and page[0] == pid else \
+            self.http.get(self.product_url(pid, sku), referer=self.base_url + "/").text
+        pk = _passkey(html) or self._passkey_from_scripts(html)
+        if not pk and use_browser and self.allow_browser:
+            log.info("리뷰 서비스 열쇠를 글자에서 못 찾아서, 화면 없는 브라우저로 상품 페이지를 한 번 열어 찾아요.")
+            for u in browser_capture_urls(self.product_url(pid, sku), "bazaarvoice.com"):
+                pk = _passkey(u)
+                if pk:
+                    break
+        if pk:
+            self._pk_cache = pk
+            save_site_keys(self.site, {"bv_passkey": pk})
+        return pk or ""
 
-    def _passkey_from_bv_script(self, html: str) -> str:
-        """페이지가 불러오는 Bazaarvoice 설정 스크립트에서 passkey 를 찾는다 (요청 1번)."""
-        for src in dedupe(BV_SCRIPT_RE.findall(html or ""))[:2]:
-            r = self.http.get(src, referer=self.base_url + "/", expect_html=False)
-            pk = _passkey(r.text)
-            if pk:
-                log.info("리뷰 서비스 설정 스크립트에서 공개 열쇠를 찾았어요 (%s)", src.split("?")[0])
-                return pk
+    def _passkey_from_scripts(self, html: str) -> str:
+        """페이지가 불러오는 스크립트(Bazaarvoice 설정 먼저, 그다음 세포라 화면 스크립트 몇 개)에서 passkey 찾기."""
+        cands = dedupe(BV_SCRIPT_RE.findall(html or "") + script_urls(
+            html, self.base_url, prefer=("bazaarvoice", "bv", "review", "product", "main"), limit=5))
+        for src in cands[:6]:
+            try:
+                r = self.http.get(src, referer=self.base_url + "/", expect_html=False)
+            except Exception as e:      # 스크립트 하나 못 받는 건 넘어감 (차단이면 위에서 멈춤)
+                if type(e).__name__ in ("BlockedError", "DailyCapReached", "RateLimitedError"):
+                    raise
+                continue
+            text = r.text or ""
+            for m in PASSKEY_RE.finditer(text):
+                near = text[max(0, m.start() - 400): m.end() + 400].lower()
+                if "bazaarvoice" in near or "bv" in near or "review" in near or "bazaarvoice" in src:
+                    log.info("스크립트에서 리뷰 서비스 열쇠를 찾았어요 (%s)", src.split("?")[0])
+                    return m.group(1)
         return ""
+
+    def review_stats(self, pid: str, pk: str) -> dict:
+        api = {**DEFAULT_REVIEW_API, **(self.config.get("review_api") or {})}
+        vals = {"product_id": pid, "size": 1, "offset": 0, "passkey": pk}
+        try:
+            r = self.http.get(api["url"], params={k: str(v).format(**vals) for k, v in api["params"].items()},
+                              referer=self.base_url + "/", expect_html=False,
+                              headers={"Accept": "application/json", "Origin": self.base_url})
+            st = bazaarvoice_stats(r.json(), pid)
+        except ValueError:
+            return {}
+        if st.get("review_count") is None:
+            st["review_count"] = st.get("total_results")
+        return st
 
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
                 known_ids: Optional[set] = None) -> list[Review]:
         pid = self.parse_id(product_id)
-        pk = getattr(self, "_pk_cache", "") or self.config.get("bv_passkey")
+        pk = self.review_key(pid, self.sku_from(product_id))
         if not pk:
-            r = self.http.get(self.product_url(pid, self.sku_from(product_id)), referer=self.base_url + "/")
-            pk = _passkey(r.text) or self._passkey_from_bv_script(r.text) or self._passkey("")
+            hint = "" if self.allow_browser else " --no-browser 를 빼고 다시 돌리면 화면 없는 브라우저로 한 번 열어서 찾아요."
+            raise RuntimeError("세포라 리뷰 서비스(Bazaarvoice)의 공개 열쇠를 페이지와 스크립트에서 못 찾았어요." + hint)
         api = {**DEFAULT_REVIEW_API, **(self.config.get("review_api") or {})}
         size = int(api.get("page_size", 100))
         out: list[Review] = []

@@ -184,6 +184,7 @@ class UltaTest(unittest.TestCase):
                          ("11111111-2222-3333-4444-555555555555", "123456"))
 
     def test_review_keys_missing(self):
+        os.environ["BEAUTYSCOPE_DATA"] = tempfile.mkdtemp()     # 앞 테스트가 저장한 값 없이
         u = bare(Ulta)
         u._page_html = "<html></html>"
         with self.assertRaises(RuntimeError):
@@ -258,6 +259,66 @@ class AmazonTest(unittest.TestCase):
     def test_helpers(self):
         self.assertEqual(_amazon_date("Reviewed in the United Kingdom on 3 March 2026"), "2026-03-03")
         self.assertEqual(_helpful("2,345 people found this helpful"), 2345)
+
+
+class SelfFindTest(unittest.TestCase):
+    """2026-12-13 맥 결과로 고친 것들: 열쇠 스스로 찾기·저장, 평점 글자, 아마존 통화, 202 작은 페이지."""
+
+    def setUp(self):
+        os.environ["BEAUTYSCOPE_DATA"] = tempfile.mkdtemp()
+
+    def test_site_keys_saved_and_reused(self):
+        from beautyscope.sites.common import load_site_keys, save_site_keys
+        self.assertEqual(load_site_keys("sephora"), {})
+        save_site_keys("sephora", {"bv_passkey": "abcdefghijklmnopqrstuvwxyz0123"})
+        s = bare(Sephora)
+        self.assertEqual(s.review_key("P521628", use_browser=False), "abcdefghijklmnopqrstuvwxyz0123")
+
+    def test_passkey_from_request_url_and_script(self):
+        from beautyscope.sites.sephora import _passkey
+        url = "https://api.bazaarvoice.com/data/reviews.json?Filter=ProductId%3AP521628&passkey=AbCdEf0123456789xyzXYZ12&apiversion=5.4"
+        self.assertEqual(_passkey(url), "AbCdEf0123456789xyzXYZ12")
+        self.assertEqual(_passkey('{"bv":{"passkey":"AbCdEf0123456789xyzXYZ12"}}'), "AbCdEf0123456789xyzXYZ12")
+
+    def test_sephora_scripts_are_searched(self):
+        s = bare(Sephora)
+        html = ('<html><script src="/js/ufe/main.js"></script>'
+                '<script src="https://apps.bazaarvoice.com/deployments/sephora/main_site/production/en_US/bv.js"></script></html>')
+        asked = []
+
+        class H:
+            def get(self, url, **kw):
+                asked.append(url)
+                body = 'config={reviews:{passkey:"Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2"}}' if "bazaarvoice" in url else "nothing"
+                return type("R", (), {"text": body})()
+        s.http = H()
+        s._page = ("P521628", html)
+        self.assertEqual(s.review_key("P521628", use_browser=False), "Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2")
+        self.assertTrue(asked[0].startswith("https://apps.bazaarvoice.com"))
+        from beautyscope.sites.common import load_site_keys
+        self.assertEqual(load_site_keys("sephora")["bv_passkey"], "Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2")
+
+    def test_sephora_rating_from_text(self):
+        html = SEPHORA_HTML.replace('"rating": 4.6, "reviews": 322, ', "").replace(
+            "</nav>", "</nav><div>4.6 out of 5 stars</div><span>322 Reviews</span>")
+        p = bare(Sephora).parse_product("P521628", html, "2966935")
+        self.assertEqual((p.rating, p.review_count), (4.6, 322))
+
+    def test_amazon_currency(self):
+        from beautyscope.sites.amazon import currency_of
+        self.assertEqual(currency_of("KRW 77,941"), "KRW")
+        self.assertEqual(currency_of("₩77,941"), "KRW")
+        self.assertEqual(currency_of("$59.00"), "USD")
+        html = AMAZON_HTML.replace('<span class="a-offscreen">$59.00</span>', '<span class="a-offscreen">KRW 77,941</span>')
+        p = bare(Amazon).parse_product("B0GMRSG6YF", html)
+        self.assertEqual((p.price, p.currency, p.extra["price_text"]), (77941, "KRW", "KRW 77,941"))
+        p = bare(Amazon).parse_product("B0GMRSG6YF", AMAZON_HTML)
+        self.assertEqual((p.price, p.currency), (59, "USD"))
+
+    def test_http_202_small_page_is_suspect(self):
+        from beautyscope.blocking import thin_page_reason
+        self.assertIn("202", thin_page_reason(202, "<html>" + "x" * 2000 + "</html>"))
+        self.assertIsNone(looks_like_challenge(202, "<html>" + "x" * 2000 + "</html>"))
 
 
 class GalleryDownloadTest(unittest.TestCase):

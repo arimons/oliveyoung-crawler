@@ -126,6 +126,9 @@ def thin_page_reason(status: int, text: str) -> str | None:
         return f"접속 대기열(NetFunnel) 중간 페이지 ({len(text):,} bytes, 데이터 없음)"
     if re.search(r"<meta[^>]+http-equiv=[\"']?refresh", low) or re.search(r"location\.(replace|href)\s*[=(]", low[:5000]):
         return f"다른 주소로 넘기는 작은 페이지 ({len(text):,} bytes)"
+    if status == 202 and len(text) < THIN_PAGE:
+        return (f"HTTP 202 작은 페이지 ({len(text):,} bytes). 아마존 같은 곳이 첫 화면에 보내는 보안 확인용 중간 페이지일 수 있어요. "
+                "풀지 않고, 검색·상품 단계가 열리는지로 판단해요")
     if len(text) < THIN_PAGE:
         return f"페이지가 너무 작음 ({len(text):,} bytes, 정상 화면은 보통 수십-수백 KB)"
     return None

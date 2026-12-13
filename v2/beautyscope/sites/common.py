@@ -295,3 +295,74 @@ def keep_newer(batch: list[Review], since: Optional[str], known_ids: Optional[se
             continue
         out.append(rv)
     return out, False
+
+
+# ── 리뷰 서비스 공개 열쇠: 스스로 찾고 한 번 찾으면 저장 ─────────────
+# 미국 사이트 리뷰(Bazaarvoice, PowerReviews)는 화면이 쓰는 '공개 열쇠'가 요청 주소에 들어간다.
+# 비밀번호가 아니라 그 사이트 화면이 누구에게나 보내는 값이다. 사용자가 개발자 도구에서 찾지 않아도 되게,
+# 아래 순서로 수집기가 스스로 찾고 data/site_keys.json 에 적어 두어 다음부터는 바로 쓴다.
+#   1) 저장해 둔 값  2) 상품 페이지 글자  3) 페이지가 불러오는 스크립트 몇 개
+#   4) (브라우저 허용 시) 화면 없는 브라우저로 상품 페이지를 한 번 열고, 화면이 보내는 리뷰 요청 주소에서 읽기
+KEY_PATTERNS = {
+    "passkey": re.compile(r"""passkey["']?\s*[:=]\s*["']?([A-Za-z0-9]{20,64})""", re.I),
+    "uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I),
+}
+SCRIPT_SRC_RE = re.compile(r"""<script\b[^>]*\bsrc=["']([^"']+)["']""", re.I)
+
+
+def _keys_path() -> Path:
+    return Path(os.environ.get("BEAUTYSCOPE_DATA", "data")) / "site_keys.json"
+
+
+def load_site_keys(site: str) -> dict:
+    try:
+        return (json.loads(_keys_path().read_text(encoding="utf-8")) or {}).get(site) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_site_keys(site: str, values: dict) -> None:
+    path = _keys_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        data = {}
+    data[site] = {**(data.get(site) or {}), **values, "found_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        log.info("%s 리뷰 서비스 값을 %s 에 저장했어요 (다음부터 바로 씀).", site, path)
+    except OSError:
+        pass
+
+
+def script_urls(html: str, base_url: str, prefer: Iterable[str] = (), limit: int = 6) -> list[str]:
+    """페이지가 불러오는 스크립트 주소. prefer 글자가 든 것을 앞에."""
+    prefer = [p.lower() for p in prefer]
+    urls = []
+    for src in SCRIPT_SRC_RE.findall(html or ""):
+        src = src.replace("&amp;", "&")
+        if src.startswith("//"):
+            src = "https:" + src
+        elif src.startswith("/"):
+            src = base_url.rstrip("/") + src
+        if src.startswith("http"):
+            urls.append(src)
+    urls = dedupe(urls)
+    urls.sort(key=lambda u: (not any(p in u.lower() for p in prefer),))
+    return urls[:limit]
+
+
+def browser_capture_urls(page_url: str, url_contains: str, scroll_text: Iterable[str] = ("Reviews", "리뷰"),
+                         wait: float = 4.0) -> list[str]:
+    """화면 없는 브라우저로 페이지를 열고 아래로 내려 리뷰 칸을 띄운 뒤, 화면이 보낸 요청 중 url_contains 가 든 주소들.
+
+    봇 확인 화면이 나오면 BlockedError 로 멈춘다 (풀지 않음).
+    """
+    from ..browser import BrowserSession
+    seen: list[str] = []
+    with BrowserSession(locale="en-US") as b:
+        b.page.on("request", lambda req: seen.append(req.url) if url_contains in req.url else None)
+        b.goto(page_url, wait=wait)
+        b.scroll_until(lambda: bool(seen), max_scrolls=25, pause=1.5)
+    return dedupe(seen)

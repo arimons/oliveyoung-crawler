@@ -62,8 +62,11 @@ class Amazon(SiteAdapter):
         return f"{self.base_url}/dp/{asin}"
 
     def _get(self, url: str):
+        # 2026-12-13 맥(한국)에서 가격이 77941 로 나옴 = 아마존이 접속 위치를 보고 원화로 보여 준 것.
+        # i18n-prefs 는 화면 오른쪽 위 '통화 선택'이 쓰는 설정 쿠키라, USD 로 달라고 요청한다.
         return self.http.get(url, referer=self.base_url + "/",
-                             headers={"Accept-Language": "en-US,en;q=0.9"})
+                             headers={"Accept-Language": "en-US,en;q=0.9",
+                                      "Cookie": "i18n-prefs=USD; lc-main=en_US"})
 
     # ── 검색 ─────────────────────────────────────────
     def search(self, keyword: str, limit: int = 20) -> list[Product]:
@@ -109,9 +112,14 @@ class Amazon(SiteAdapter):
             p.brand = re.sub(r"^(Visit the |Brand:\s*)|( Store)$", "", _clean(by.get_text())).strip()
         price = soup.select_one("#corePrice_feature_div .a-offscreen, #corePriceDisplay_desktop_feature_div .a-offscreen,"
                                 " .a-price.priceToPay .a-offscreen, #priceblock_ourprice, .a-price .a-offscreen")
-        p.price = price_value(price.get_text()) if price else None
+        price_text = _clean(price.get_text()) if price else ""
+        p.price = price_value(price_text) if price else None
+        p.currency = currency_of(price_text) or "USD"
         lp = soup.select_one(".basisPrice .a-offscreen, .a-price.a-text-price[data-a-strike] .a-offscreen")
         p.list_price = price_value(lp.get_text()) if lp else None
+        p.extra["price_text"] = price_text
+        if p.currency != "USD":
+            log.warning("아마존이 가격을 %s (%s)로 보여 줬어요. 달러 가격이 아니에요.", p.currency, price_text)
         rt = soup.select_one("#acrPopover")
         p.rating = _stars(rt.get("title", "") or rt.get_text(" ")) if rt else None
         rc = soup.select_one("#acrCustomerReviewText")
@@ -238,13 +246,27 @@ class Amazon(SiteAdapter):
         html = page[1] if page and page[0] == asin else self._get(self.product_url(asin)).text
         batch = self.parse_reviews(asin, html)
         if not batch:
-            save_debug(self.site, "reviews", html)
+            path = save_debug(self.site, "reviews", html)
+            low = html.lower()
+            log.info("상품 페이지 글자에 리뷰가 없어요: 리뷰 표시(data-hook=review) %d곳, 리뷰 목록 칸 %s, 페이지 %d bytes. 저장: %s",
+                     low.count('data-hook="review"'), "있음" if "cm-cr-dp-review-list" in low else "없음", len(html), path)
+            if self.allow_browser:
+                log.info("화면 없는 브라우저로 상품 페이지를 열어 화면에 뜨는 리뷰를 읽어요.")
+                batch = self._reviews_browser(asin)
         log.info("아마존은 전체 리뷰 목록을 로그인해야 보여 줘서 상품 페이지에 나온 리뷰 %d개만 모았어요.", len(batch))
         batch.sort(key=lambda r: r.date or "", reverse=True)
         keep, _ = keep_newer(batch, since, None)
         if known_ids:       # 페이지 리뷰는 최신순이 아니라서 이미 있는 것만 뺀다
             keep = [r for r in keep if r.review_id not in known_ids]
         return keep[:max_reviews]
+
+    def _reviews_browser(self, asin: str) -> list[Review]:
+        from ..browser import BrowserSession
+        with BrowserSession(locale="en-US") as b:
+            b._ctx.add_cookies([{"name": "i18n-prefs", "value": "USD", "domain": ".amazon.com", "path": "/"}])
+            b.goto(self.product_url(asin), wait=4)
+            b.scroll_until(lambda: 'data-hook="review"' in b.rendered_html(), max_scrolls=20, pause=1.5)
+            return self.parse_reviews(asin, b.rendered_html())
 
     def parse_reviews(self, asin: str, html: str) -> list[Review]:
         soup = BeautifulSoup(html, "html.parser")
@@ -278,6 +300,19 @@ class Amazon(SiteAdapter):
                                 "images": [u for u in imgs if u]}, ensure_ascii=False),
             ))
         return out
+
+
+CURRENCY_SIGNS = (("KRW", "KRW"), ("₩", "KRW"), ("JPY", "JPY"), ("¥", "JPY"), ("€", "EUR"), ("£", "GBP"),
+                  ("CA$", "CAD"), ("C$", "CAD"), ("A$", "AUD"), ("USD", "USD"), ("US$", "USD"), ("$", "USD"))
+
+
+def currency_of(price_text: str) -> str:
+    """가격 글자의 통화 표시 → 통화 코드 ('₩77,941' → KRW, '$59.00' → USD). 모르면 빈 글자."""
+    t = (price_text or "").strip()
+    for sign, code in CURRENCY_SIGNS:
+        if sign in t:
+            return code
+    return ""
 
 
 def _stars(s: str) -> Optional[float]:
