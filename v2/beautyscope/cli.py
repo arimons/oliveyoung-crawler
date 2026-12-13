@@ -183,6 +183,11 @@ def cmd_probe(args) -> int:
         if ok:
             step("product", do_product)
         report["modes"][label] = {"verdict": verdict, "steps": steps}
+        if label != "chrome":
+            # 비교용 평범한 접속은 막히는 게 보통이라 최종 결과에 넣지 않고 따로 보여 준다
+            report["compare_plain"] = verdict
+            print(f"  (비교) 크롬 흉내 없는 평범한 접속: {verdict}. 실제 수집은 크롬 흉내 방식만 써서 최종 결과와는 별개예요.")
+            continue
         if verdict != "ok" and verdict_all in ("ok", "suspect"):
             verdict_all = verdict
         if verdict == "blocked":

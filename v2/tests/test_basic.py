@@ -473,6 +473,23 @@ class CliTests(unittest.TestCase):
         self.assertEqual(steps["ranking"]["products_parsed"], 2)
         self.assertEqual(steps["product"]["result"], "ok")
 
+    def test_probe_compare_plain_blocked_keeps_chrome_verdict(self):
+        # 2026-12-13 apsim-01: 크롬 흉내는 모두 ok, 비교용 평범한 접속만 403 확인 화면 → 최종 결과는 ok
+        from beautyscope import cli
+        pages = [FakeResp(200, "<html>" + "main " * 5000 + "</html>"), FakeResp(200, SEARCH_HTML),
+                 FakeResp(200, SEARCH_HTML), FakeResp(200, DETAIL_RENDERED),
+                 FakeResp(403, "<title>Just a moment...</title>")]
+        sess = FakeSession(pages)
+        d = tempfile.mkdtemp()
+        real = cli.make_adapter
+        with mock.patch.object(cli, "make_adapter", lambda a, s=None, session=None: real(a, FetchSettings(**FAST), sess)):
+            code = cli.main(["--db", f"{d}/t.db", "--config", f"{d}/none.json", "probe", "--compare", "--out", f"{d}/r.json"])
+        rep = json.loads(Path(f"{d}/r.json").read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(rep["verdict"], "ok")
+        self.assertEqual(rep["compare_plain"], "blocked")
+        self.assertEqual(len(sess.calls), 5)
+
     def test_probe_stops_on_challenge(self):
         from beautyscope import cli
         sess = FakeSession([FakeResp(403, "<title>Just a moment...</title>"), FakeResp(200, "never")])

@@ -18,12 +18,12 @@
    - 서버에서 GitHub 접속이나 인증이 안 되면, 맥에서 같은 브랜치를 받은 뒤 v2 폴더만 서버로 복사해 줘.
      git clone -b beautyscope-v2 https://github.com/arimons/oliveyoung-crawler.git /tmp/oy-v2
      rsync -a --exclude data --exclude .venv --exclude __pycache__ /tmp/oy-v2/v2/ apsim-01:~/beautyscope-verify/oliveyoung-crawler/v2/
-   - 받은 코드의 마지막 커밋(git log --oneline -1, 복사한 경우 맥 쪽)을 기록해 줘. 612dbc3 이거나 그 뒤여야 해.
+   - 받은 코드의 마지막 커밋(git log --oneline -1, 복사한 경우 맥 쪽)을 기록해 줘. 최신 커밋이어야 해 (2026-12-13 기준 probe 판정 수정 이후).
 
 2. 설치와 오프라인 테스트 (서버의 v2 폴더에서)
    python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
    python -m unittest discover -s tests -t .
-   - 35개가 모두 통과하는지 알려 줘.
+   - 36개가 모두 통과하는지 알려 줘.
    - pip 가 인터넷(PyPI)에 접속하지 못하면 다른 경로를 찾지 말고 오류 메시지만 알려 줘. 회사 프록시 설정 문제일 수 있어.
    - Playwright 는 설치하지 마. 이번 검증은 브라우저 없이 해.
 
