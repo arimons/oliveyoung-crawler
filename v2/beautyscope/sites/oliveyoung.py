@@ -894,7 +894,10 @@ class OliveYoung(SiteAdapter):
         method = api.get("method", "GET").upper()
         by_cursor = api.get("paging") == "cursor"
         cursor: Any = None
-        for _ in range(int(api.get("max_pages", 200))):
+        max_pages = int(api.get("max_pages", 200))
+        # 왜 멈췄는지 남겨 둔다(웹 화면 작업 결과와 명령줄 끝 줄에 보인다)
+        self.last_review_stop = f"요청 횟수 한도(max_pages {max_pages}번 × {size}개)에 닿음"
+        for _ in range(max_pages):
             vals = {"goods_no": gid, "page": page, "size": size, "cursor": cursor}
             url = _fill(api["url"], vals)
             body = _fill(api.get("body"), vals, True) if method != "GET" else None
@@ -913,12 +916,21 @@ class OliveYoung(SiteAdapter):
                 log.warning("리뷰 응답이 JSON 이 아니에요 (HTTP %s). 설정을 확인하세요.", r.status)
                 if not out:
                     self._save_list_response(r.text, "review_api")
+                self.last_review_stop = f"리뷰 응답을 읽지 못함 (HTTP {r.status})"
                 break
             got = extract_reviews(self.site, gid, payload)
             batch = [rv for rv in got if rv.review_id not in seen]
             if not batch:
                 if not seen:
                     self._save_list_response(r.text, "review_api")
+                    self.last_review_stop = "리뷰를 하나도 읽지 못함"
+                elif got:
+                    # 다음 묶음을 달라고 했는데 이미 받은 리뷰만 다시 왔다: 커서가 먹히지 않은 것
+                    log.warning("사이트가 이미 받은 리뷰를 다시 보내서 멈춰요(%d개째). 응답을 저장해 둘게요.", len(seen))
+                    self._save_list_response(r.text, "review_api_repeat")
+                    self.last_review_stop = f"사이트가 {len(seen)}개 뒤로 같은 리뷰를 다시 보냄"
+                else:
+                    self.last_review_stop = "사이트가 더 주지 않음(끝)"
                 break
             reached_known = False
             for rv in batch:
@@ -931,19 +943,24 @@ class OliveYoung(SiteAdapter):
                 out.append(rv)
             if reached_known:
                 log.info("이미 저장된 리뷰에 닿아서 멈춰요.")
+                self.last_review_stop = "이미 저장된 리뷰에 닿음"
                 break
             if len(out) >= max_reviews:
+                self.last_review_stop = f"요청한 최대 {max_reviews}개에 닿음"
                 break
             dates = [rv.date for rv in batch if rv.date]
             if since and dates and min(dates) < since:
+                self.last_review_stop = f"{since} 이전 리뷰에 닿음"
                 break
             if len(got) < size:   # 마지막 페이지
+                self.last_review_stop = "마지막 묶음까지 받음"
                 break
             if by_cursor:
                 nxt = _next_cursor(payload, got, cursor)
                 if nxt is None:
                     log.warning("다음 리뷰 묶음을 부를 커서 값을 못 찾아 여기서 멈춰요.")
                     self._save_list_response(r.text, "review_api_cursor")
+                    self.last_review_stop = "다음 묶음 위치(커서)를 못 찾음"
                     break
                 cursor = nxt
             page += 1

@@ -259,14 +259,16 @@ class Runner:
             self.q.step(job["id"], "리뷰 받는 중")
             got, added, known = ops.collect_reviews(ad, pid, since=p.get("since") or None,
                                                     max_reviews=int(p.get("review_max") or 300))
-            result.update(reviews_got=got, reviews_added=added, reviews_before=known)
+            result.update(reviews_got=got, reviews_added=added, reviews_before=known,
+                          reviews_stop=getattr(ad, "last_review_stop", ""))
         parts = [f"전성분 {'있음' if result['ingredients'] else '없음'}"]
         if "pieces_ok" in result:
             parts.append(f"상세 이미지 {result['pieces_ok']}장")
         if result.get("gallery_ok"):
             parts.append(f"사진 {result['gallery_ok']}장")
         if "reviews_added" in result:
-            parts.append(f"새 리뷰 {result['reviews_added']}개")
+            stop = result.get("reviews_stop")
+            parts.append(f"새 리뷰 {result['reviews_added']}개" + (f" ({stop})" if stop else ""))
         return result, "완료 · " + ", ".join(parts)
 
     def do_search(self, job: dict):

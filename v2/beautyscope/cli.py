@@ -286,7 +286,8 @@ def cmd_reviews(args) -> int:
     got, added, known = ops.collect_reviews(ad, args.target, since=args.since, max_reviews=args.max)
     if known and not args.since:
         print(f"이미 모아 둔 리뷰 {known}개가 있어서, 그보다 새 리뷰만 가져왔습니다.", file=sys.stderr)
-    print(f"가져온 리뷰 {got}개, 새로 저장 {added}개", file=sys.stderr)
+    stop = getattr(ad, "last_review_stop", "")
+    print(f"가져온 리뷰 {got}개, 새로 저장 {added}개" + (f" · 멈춘 이유: {stop}" if stop else ""), file=sys.stderr)
     return 0
 
 

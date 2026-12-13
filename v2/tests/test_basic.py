@@ -317,6 +317,22 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual(len(oy.reviews("A000001004727", max_reviews=40)), 25)
         self.assertEqual([c[2]["json"].get("cursorId") for c in sess.calls], [None, 72507464, 72507183])
 
+    def test_review_stop_reason(self):
+        # 300개를 달라고 했는데 사이트가 다음 묶음 대신 같은 리뷰를 다시 보내면 멈추고, 이유를 남긴다
+        st = tmp_store()
+        def page(ids):
+            return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                                                   "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids]}})
+        sess = FakeSession([FakeResp(200, page(range(900, 890, -1))), FakeResp(200, page(range(890, 880, -1))),
+                            FakeResp(200, page(range(900, 890, -1)))])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=300)), 20)
+        self.assertIn("같은 리뷰를 다시", oy.last_review_stop)
+        sess = FakeSession([FakeResp(200, page(range(900, 890, -1))), FakeResp(200, page(range(890, 880, -1)))])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=15)), 15)
+        self.assertIn("최대 15개", oy.last_review_stop)
+
     def test_rerun_stops_at_saved_reviews(self):
         # 다시 돌리면 이미 저장된 리뷰에 닿는 순간 멈춘다. 그 위에 새로 달린 것만 가져온다
         st = tmp_store()
