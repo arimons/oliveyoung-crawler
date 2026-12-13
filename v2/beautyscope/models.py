@@ -19,7 +19,9 @@ class Product:
     review_count: Optional[int] = None
     image_url: str = ""
     category: str = ""
-    ingredients: str = ""
+    ingredients: str = ""          # 전성분 (상품정보 제공고시의 '모든 성분' 칸 글자 그대로)
+    detail_images: list = field(default_factory=list)  # 상세 설명 이미지 주소, 화면 순서대로
+    notice: list = field(default_factory=list)  # 상품정보 제공고시 표: [{"title": 표 제목, "items": {항목: 내용}}]
     extra: dict = field(default_factory=dict)   # 사이트별로만 있는 값
 
     def to_dict(self) -> dict:

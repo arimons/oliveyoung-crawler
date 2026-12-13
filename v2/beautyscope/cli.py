@@ -3,11 +3,12 @@
   probe      서버에서 사이트가 막히는지 몇 번만 조심스럽게 확인 (가장 먼저 실행)
   search     키워드 검색 결과 저장
   ranking    랭킹(베스트) 목록 저장
-  product    상품 상세 저장
+  product    상품 상세 저장 (상세 설명 이미지 주소, 상품정보 고시·전성분 포함)
+  images     상세 설명 이미지 내려받기 + 화면 순서대로 이어 붙이기 (긴 것은 나눔)
   reviews    리뷰 수집 (이미 모은 것 이후만 이어서)
   discover   리뷰 데이터 주소 찾기 (Playwright 필요, 한 번만)
   stats      저장된 리뷰 통계
-  export     리뷰를 CSV/텍스트로 내보내기 (AI 분석 입력용)
+  export     리뷰 CSV/텍스트 + 상품 정보 JSON + 전성분 CSV 내보내기 (분석 입력용)
   cooldown   차단 쉬는 시간 확인/해제
 """
 from __future__ import annotations
@@ -166,7 +167,7 @@ def cmd_probe(args) -> int:
                 return {"summary": "읽은 상품이 없어 건너뜀 (--product 로 상품번호를 직접 줄 수 있어요)"}
             gid = gid if isinstance(gid, str) else gid.product_id
             ad.allow_browser = False
-            p = ad.product(gid)
+            p = ad.product(gid, details=False)   # probe 는 요청 몇 번만: 상세 이미지·고시는 따로 확인
             row = {**response_info(), "product": p.to_dict(),
                    "summary": f"{p.name[:30] or '(이름 못 읽음)'} / 가격 {p.price} / 평점 {p.rating} / 리뷰 {p.review_count}"}
             if not p.name or p.price is None:
@@ -255,10 +256,45 @@ def cmd_ranking(args) -> int:
 
 def cmd_product(args) -> int:
     ad = make_adapter(args)
-    p = ad.product(args.target)
+    p = ad.product(args.target, details=not args.basic)
     ad.store.upsert_product(p)
     _print(p.to_dict())
+    if not args.basic:
+        n_ing = len(analyze.split_ingredients(p.ingredients))
+        print(f"상세 설명 이미지 {len(p.detail_images)}장 ({p.extra.get('description_type') or '종류 모름'}), "
+              f"상품정보 고시 표 {len(p.notice)}개, 전성분 {n_ing}개", file=sys.stderr)
+        if p.detail_images:
+            print(f"이미지 받기·이어 붙이기: python -m beautyscope images {p.product_id}", file=sys.stderr)
     return 0
+
+
+def cmd_images(args) -> int:
+    from . import images
+    from dataclasses import replace
+    cfg = load_config(args.config)
+    ad = make_adapter(args)
+    gid = ad.parse_id(args.target)
+    row = ad.store.get_product(ad.site, gid)
+    if args.refresh or not row or not row.get("detail_images"):
+        p = ad.product(gid)
+        ad.store.upsert_product(p)
+        row = ad.store.get_product(ad.site, gid)
+    if not row.get("detail_images"):
+        print("상세 설명 이미지 주소를 못 찾았어요. data/debug/ 에 저장된 응답을 보내 주세요.", file=sys.stderr)
+        return 1
+    # 이미지 서버는 요청 수가 많아 간격을 짧게 두고, 하루 한도는 '<사이트>_img' 로 따로 센다
+    base = fetch_settings(cfg)
+    st = replace(base, min_interval=min(base.min_interval, args.interval), jitter=min(base.jitter, 0.5),
+                 daily_cap=max(base.daily_cap, 3000))
+    img_fetcher = Fetcher(ad.site + "_img", ad.store, st)
+    root = Path(args.out_dir) if args.out_dir else Path(args.db).parent / "images"
+    m = images.collect(img_fetcher, ad.site, row, root, max_height=args.max_height,
+                       do_merge=not args.no_merge, referer=ad.base_url + "/")
+    ok = sum(1 for r in m["pieces"] if r["file"])
+    print(f"조각 {ok}/{len(m['pieces'])}장, 이어 붙인 파일 {len(m['merged'])}개 → {m['folder']}", file=sys.stderr)
+    for name in m["merged"]:
+        print(str(Path(m["folder"]) / name))
+    return 0 if ok == len(m["pieces"]) else 1
 
 
 def cmd_reviews(args) -> int:
@@ -353,7 +389,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("search"); p.add_argument("keyword"); p.add_argument("--limit", type=int, default=20)
     p.set_defaults(func=cmd_search)
     p = sub.add_parser("ranking"); p.add_argument("--limit", type=int, default=20); p.set_defaults(func=cmd_ranking)
-    p = sub.add_parser("product"); p.add_argument("target", help="상품 URL 또는 상품번호"); p.set_defaults(func=cmd_product)
+    p = sub.add_parser("product"); p.add_argument("target", help="상품 URL 또는 상품번호")
+    p.add_argument("--basic", action="store_true", help="상세 설명 이미지·상품정보 고시는 받지 않음 (요청 1번)")
+    p.set_defaults(func=cmd_product)
+    p = sub.add_parser("images", help="상세 설명 이미지 받기 + 이어 붙이기")
+    p.add_argument("target", help="상품 URL 또는 상품번호")
+    p.add_argument("--max-height", type=int, default=65000, help="이어 붙인 파일 한 장의 최대 높이(px). AI 로 읽힐 땐 4000 정도가 글자가 잘 보임")
+    p.add_argument("--no-merge", action="store_true", help="조각만 받고 이어 붙이지 않음")
+    p.add_argument("--refresh", action="store_true", help="저장된 이미지 주소 대신 사이트에서 다시 읽음")
+    p.add_argument("--interval", type=float, default=0.5, help="이미지 요청 간격(초)")
+    p.add_argument("--out-dir", help="저장 위치 (기본: DB 옆 images/)")
+    p.set_defaults(func=cmd_images)
     p = sub.add_parser("reviews"); p.add_argument("target")
     p.add_argument("--since", help="YYYY-MM-DD 이후 리뷰만"); p.add_argument("--max", type=int, default=300)
     p.set_defaults(func=cmd_reviews)

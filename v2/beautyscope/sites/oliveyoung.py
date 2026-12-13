@@ -80,6 +80,33 @@ DEFAULT_REVIEW_API: dict = {
     "max_pages": 50,
 }
 
+# 2026-12-13 상품 상세 페이지의 자체 스크립트(정적 파일)에서 확인한 데이터 주소. 실제 응답은 맥에서 확인 전.
+# 화면의 '상품설명' 칸: GET goods/api/v1/description?goodsNumber=… 응답 data 안에
+#   descriptionTypeCode "20"(이미지) 이면 goodsDetailImages[{path, sort_seq, use_yn, alt_text}] 를
+#   DETAIL_IMAGE_BASE + path 로 그리고, "10"(HTML) 이면 descriptionContents 의 HTML 을 그대로 그린다.
+# '상품정보 제공고시' 칸(전성분 포함): POST goods/api/v1/article,
+#   본문 {goodsNumber, liquorFlag, goodsOptionInfoList:[{standardCode, optionName}]},
+#   응답 data.articleInfoList[{title, items:[{title, content(HTML)}]}].
+# 둘 다 페이지와 같은 주소(www)로 보낸다. 안 맞으면 FALLBACK 주소(m)로 한 번 더 시도.
+# beautyscope.json 의 oliveyoung.description_api / article_api 로 바꿀 수 있고, false 면 쓰지 않는다.
+DEFAULT_DESCRIPTION_API: dict = {
+    "method": "GET",
+    "url": "https://www.oliveyoung.co.kr/goods/api/v1/description",
+    "fallback_urls": ["https://m.oliveyoung.co.kr/goods/api/v1/description"],
+    "params": {"goodsNumber": "{goods_no}"},
+    "headers": {"Accept": "application/json, text/plain, */*"},
+}
+DEFAULT_ARTICLE_API: dict = {
+    "method": "POST",
+    "url": "https://www.oliveyoung.co.kr/goods/api/v1/article",
+    "fallback_urls": ["https://m.oliveyoung.co.kr/goods/api/v1/article"],
+    "headers": {"Accept": "application/json, text/plain, */*", "Content-Type": "application/json",
+                "Origin": "https://www.oliveyoung.co.kr"},
+}
+DETAIL_IMAGE_BASE = "https://image.oliveyoung.co.kr/cfimages/cf-goods/uploads/images/details/"
+DESCRIPTION_TYPES = {"10": "html", "20": "image"}
+INGREDIENT_TITLE_RE = re.compile(r"(모든\s*성분|전\s*성분|성분)")
+
 CURSOR_KEYS = ("nextCursorId", "nextCursor", "lastCursorId", "nextCursorValue")
 
 
@@ -210,6 +237,123 @@ def _fill(template: Any, values: dict, keep_types: bool = False) -> Any:
     return template
 
 
+def html_text(fragment: str) -> str:
+    """고시 표 칸처럼 HTML 조각으로 오는 글자를 줄바꿈을 살려 평문으로."""
+    if not fragment:
+        return ""
+    soup = BeautifulSoup(str(fragment), "html.parser")
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for blk in soup.find_all(["p", "div", "li", "tr"]):
+        blk.append("\n")
+    text = soup.get_text()
+    lines = [re.sub(r"[ \t\u00a0]+", " ", ln).strip() for ln in text.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def _abs_image_url(src: str) -> str:
+    src = (src or "").strip()
+    if not src:
+        return ""
+    if src.startswith("//"):
+        return "https:" + src
+    if src.startswith("http"):
+        return src
+    return urljoin("https://image.oliveyoung.co.kr/", src)
+
+
+def description_images(payload: Any) -> tuple[str, list[str], str]:
+    """description 응답에서 (종류, 상세 이미지 주소 목록 화면 순서, 설명 글자) 를 뽑는다."""
+    data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
+    if not isinstance(data, dict):
+        return "", [], ""
+    kind = DESCRIPTION_TYPES.get(str(data.get("descriptionTypeCode") or ""), str(data.get("descriptionTypeCode") or ""))
+    urls: list[str] = []
+    imgs = data.get("goodsDetailImages") or []
+    if isinstance(imgs, list) and imgs and kind != "html":
+        def seq(e: dict) -> float:
+            try:
+                return float(e.get("sort_seq", e.get("sortSeq", 0)) or 0)
+            except (TypeError, ValueError):
+                return 0.0
+        for e in sorted((e for e in imgs if isinstance(e, dict)), key=seq):
+            if str(e.get("use_yn", e.get("useYn", "Y"))).upper() == "N":
+                continue
+            path = str(e.get("path") or "")
+            if not path:
+                continue
+            urls.append(path if path.startswith("http") else DETAIL_IMAGE_BASE + path.lstrip("/"))
+    html = str(data.get("descriptionContents") or "")
+    text = ""
+    if html and (kind == "html" or not urls):
+        soup = BeautifulSoup(html, "html.parser")
+        for img in soup.find_all("img"):
+            u = _abs_image_url(img.get("data-src") or img.get("src") or "")
+            if u and "/thumbnails/" not in u:
+                urls.append(u)
+        text = html_text(html)
+    seen: set[str] = set()
+    out = [u for u in urls if not (u in seen or seen.add(u))]
+    return kind or ("image" if out else ""), out, text
+
+
+def article_notice(payload: Any) -> list[dict]:
+    """article 응답을 [{"title": 표 제목, "items": {항목: 내용}}] 로."""
+    data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
+    tables = data.get("articleInfoList") if isinstance(data, dict) else None
+    out = []
+    for t in tables or []:
+        if not isinstance(t, dict):
+            continue
+        items: dict[str, str] = {}
+        for it in t.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            k = str(it.get("title") or "").strip()
+            if not k:
+                continue
+            v = html_text(it.get("content") or "")
+            items[k] = (items[k] + "\n" + v) if k in items else v
+        if items:
+            out.append({"title": str(t.get("title") or "").strip(), "items": items})
+    return out
+
+
+def notice_ingredients(notice: list[dict]) -> str:
+    """고시 표에서 '화장품법에 따라 기재해야 하는 모든 성분' 칸. 표가 여럿(기획세트 구성품 등)이면 표 제목을 붙여 이어 쓴다."""
+    parts = []
+    for t in notice:
+        for k, v in (t.get("items") or {}).items():
+            if INGREDIENT_TITLE_RE.search(k.replace(" ", "")) and v:
+                parts.append((t.get("title") or "", v))
+                break
+    if len(parts) == 1:
+        return parts[0][1]
+    return "\n\n".join(f"[{title}]\n{v}" if title else v for title, v in parts)
+
+
+def page_options(html: str, gid: str) -> tuple[list[dict], Optional[bool]]:
+    """상세 페이지에 심어 둔 데이터에서 옵션(standardCode, optionName)과 주류 여부. 고시 요청 본문에 쓴다."""
+    rsc = rsc_text(html) or html or ""
+    options: list[dict] = []
+    for m in re.finditer(r'"options"\s*:\s*\[', rsc):
+        try:
+            arr, _ = json.JSONDecoder().raw_decode(rsc, m.end() - 1)
+        except Exception:
+            continue
+        if not isinstance(arr, list):
+            continue
+        for o in arr:
+            if isinstance(o, dict) and o.get("standardCode") is not None and str(o.get("goodsNumber") or gid) == gid:
+                options.append({"standardCode": str(o.get("standardCode") or ""),
+                                "optionName": str(o.get("optionName") or "")})
+        if options:
+            break
+    at = rsc.find(f'"goodsNumber":"{gid}"')
+    liquor = _json_value(rsc[max(0, at - 3000): at + 15000] if at >= 0 else rsc, "liquorFlag")
+    return options, (liquor if isinstance(liquor, bool) else None)
+
+
 class OliveYoung(SiteAdapter):
     site = "oliveyoung"
     base_url = "https://www.oliveyoung.co.kr"
@@ -296,15 +440,16 @@ class OliveYoung(SiteAdapter):
         """목록 주소에서 하나도 못 읽었을 때, 받은 응답을 그대로 남긴다 (요청을 더 보내지 않고 고칠 수 있게)."""
         import os
         d = Path(os.environ.get("BEAUTYSCOPE_DATA", "data")) / "debug"
-        what = "리뷰" if label.startswith("review") else "상품"
+        what = {"review": "리뷰 목록", "description": "상품설명(상세 이미지)", "article": "상품정보 고시"}.get(
+            label.split("_")[0], "상품 목록")
         try:
             d.mkdir(parents=True, exist_ok=True)
             path = d / f"{time.strftime('%Y%m%d_%H%M%S')}_oliveyoung_{label}.txt"
             path.write_text(text or "", encoding="utf-8")
-            log.warning("%s 목록 주소에서 %s를 읽지 못했어요. 받은 응답을 %s 에 저장했어요. 이 파일을 보내 주면 읽는 방법을 맞출 수 있어요.",
-                        what, what, path)
+            log.warning("%s 응답을 읽지 못했어요. 받은 응답을 %s 에 저장했어요. 이 파일을 보내 주면 읽는 방법을 맞출 수 있어요.",
+                        what, path)
         except OSError:
-            log.warning("%s 목록 주소에서 %s를 읽지 못했어요.", what, what)
+            log.warning("%s 응답을 읽지 못했어요.", what)
 
     def products_from_response(self, text: str, category: str = "") -> list[Product]:
         """목록 응답 하나에서 상품 읽기: HTML 조각이면 카드로, JSON 이면 안쪽 상품/HTML 조각을 찾아서."""
@@ -542,11 +687,16 @@ class OliveYoung(SiteAdapter):
         )
 
     # ── 상품 상세 ──────────────────────────────────────
-    def product(self, product_id: str) -> Product:
+    def product(self, product_id: str, details: bool = True) -> Product:
         gid = self.parse_id(product_id)
         url = self.product_url(gid)
         r = self.http.get(url, referer=self.base_url + "/store/main/main.do")
         p = self.parse_product(gid, r.text)
+        options, liquor = page_options(r.text, gid)
+        if options:
+            p.extra["options"] = options
+        if liquor is not None:
+            p.extra["liquor_flag"] = liquor
         if (not p.name or p.price is None) and self.allow_browser:
             log.info("HTML 만으로는 상품 정보가 부족해 브라우저로 한 번 그려서 읽습니다.")
             from ..browser import BrowserSession
@@ -557,6 +707,59 @@ class OliveYoung(SiteAdapter):
                 for k, v in rendered.to_dict().items():
                     if v not in (None, "", {}) and getattr(p, k) in (None, "", {}):
                         setattr(p, k, v)
+        if details:
+            self.fill_details(p)
+        return p
+
+    # ── 상세 설명 이미지 + 상품정보 고시(전성분) ────────────────
+    def _api_json(self, api: dict, gid: str, body: Any = None, label: str = "") -> Any:
+        """설정된 주소로 JSON 을 받아 온다. JSON 이 아니거나 404 면 예비 주소로 한 번 더. 실패하면 None."""
+        method = api.get("method", "GET").upper()
+        vals = {"goods_no": gid}
+        urls = [api["url"], *(api.get("fallback_urls") or [])]
+        last_text = ""
+        for i, u in enumerate(urls):
+            r = self.http.request(method, _fill(u, vals), params=_fill(api.get("params"), vals),
+                                  json_body=body if method != "GET" else None,
+                                  headers=api.get("headers"),
+                                  referer=api.get("referer") or self.product_url(gid),
+                                  expect_html=False)
+            last_text = r.text
+            if r.status < 400:
+                try:
+                    return r.json()
+                except Exception:
+                    pass
+            log.warning("%s 응답이 JSON 이 아니에요 (HTTP %s, %s)%s", label, r.status, _fill(u, vals),
+                        ", 예비 주소로 한 번 더 시도" if i + 1 < len(urls) else "")
+        self._save_list_response(last_text, label)
+        return None
+
+    def fill_details(self, p: Product) -> Product:
+        gid = p.product_id
+        api = self.config.get("description_api", DEFAULT_DESCRIPTION_API)
+        if api:
+            payload = self._api_json(api, gid, label="description_api")
+            if payload is not None:
+                kind, urls, text = description_images(payload)
+                p.detail_images = urls
+                p.extra["description_type"] = kind
+                if text:
+                    p.extra["description_text"] = text[:20000]
+                if not urls:
+                    log.warning("상품설명 응답은 받았지만 이미지 주소를 못 찾았어요. 응답을 debug 폴더에 저장합니다.")
+                    self._save_list_response(json.dumps(payload, ensure_ascii=False), "description_api")
+        api = self.config.get("article_api", DEFAULT_ARTICLE_API)
+        if api:
+            body = {"goodsNumber": gid, "liquorFlag": bool(p.extra.get("liquor_flag", False)),
+                    "goodsOptionInfoList": p.extra.get("options") or []}
+            payload = self._api_json(api, gid, body=body, label="article_api")
+            if payload is not None:
+                p.notice = article_notice(payload)
+                p.ingredients = notice_ingredients(p.notice) or p.ingredients
+                if not p.notice:
+                    log.warning("상품정보 고시 응답은 받았지만 표를 못 읽었어요. 응답을 debug 폴더에 저장합니다.")
+                    self._save_list_response(json.dumps(payload, ensure_ascii=False), "article_api")
         return p
 
     def parse_product(self, gid: str, html: str) -> Product:

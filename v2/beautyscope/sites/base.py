@@ -28,8 +28,8 @@ class SiteAdapter(ABC):
         """키워드 검색 결과 (목록 수준 정보)."""
 
     @abstractmethod
-    def product(self, product_id: str) -> Product:
-        """상품 상세 정보."""
+    def product(self, product_id: str, details: bool = True) -> Product:
+        """상품 상세 정보. details=True 면 상세 설명 이미지 목록과 상품정보 고시(전성분)도 채운다."""
 
     @abstractmethod
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,

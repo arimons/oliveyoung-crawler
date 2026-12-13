@@ -39,6 +39,7 @@ class Response:
     text: str
     elapsed: float
     headers: dict
+    content: bytes = b""             # 이미지처럼 글자가 아닌 응답 (binary=True 일 때)
 
     def json(self) -> Any:
         import json
@@ -75,7 +76,7 @@ class Fetcher:
             raise DailyCapReached(f"{self.site}: 오늘 요청 한도 {self.s.daily_cap}회에 도달했어요.")
 
     def request(self, method: str, url: str, *, params=None, json_body=None, data=None, headers=None,
-                referer: str | None = None, expect_html: bool = True) -> Response:
+                referer: str | None = None, expect_html: bool = True, binary: bool = False) -> Response:
         hdrs = {"Accept-Language": self.s.accept_language}
         if referer:
             hdrs["Referer"] = referer
@@ -92,10 +93,19 @@ class Fetcher:
                                      timeout=self.s.timeout, allow_redirects=True)
             self._last = time.monotonic()
             self.store.count_request(self.site)
-            resp = Response(url=str(r.url), status=r.status_code, text=r.text or "",
-                            elapsed=self._last - t0, headers=dict(r.headers))
+            headers_ = dict(r.headers)
+            if binary:
+                # 이미지 등: 본문은 바이트로 두고, HTML 이 돌아왔을 때(차단 화면 등)만 글자로 본다
+                ctype = next((v for k, v in headers_.items() if k.lower() == "content-type"), "")
+                content = getattr(r, "content", b"") or b""
+                text = (r.text or "") if "html" in ctype.lower() or not content else ""
+            else:
+                content, text = b"", r.text or ""
+            resp = Response(url=str(r.url), status=r.status_code, text=text,
+                            elapsed=self._last - t0, headers=headers_, content=content)
             self.last = resp
-            log.info("%s %s -> %s (%d bytes, %.1fs)", method, url, resp.status, len(resp.text), resp.elapsed)
+            log.info("%s %s -> %s (%d bytes, %.1fs)", method, url, resp.status,
+                     len(resp.content) if binary else len(resp.text), resp.elapsed)
 
             if (resp.status in (429, 503) and "challenge" not in resp.text[:5000].lower()
                     and not header_challenge(resp.headers)):

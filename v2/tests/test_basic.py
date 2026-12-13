@@ -416,6 +416,186 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual(sess.calls[1][2]["params"], {"page": "2", "size": "3"})
 
 
+
+# ── 상세 설명 이미지 · 상품정보 고시(전성분) ─────────────────────
+DETAIL_WITH_OPTIONS = DETAIL_NEW.replace(
+    r'\"unitInfo\":{\"price\":3390,\"priceUnit\":\"10\"}}',
+    r'\"unitInfo\":{\"price\":3390,\"priceUnit\":\"10\"},\"liquorFlag\":false,\"options\":[{\"goodsNumber\":\"A000001004727\",\"optionNumber\":\"001\",\"standardCode\":\"8800368604184\",\"optionName\":\"\",\"sortSeq\":1}]}')
+
+DESC_IMAGE = {"data": {"descriptionTypeCode": "20", "descriptionContents": "", "goodsDetailImages": [
+    {"path": "10/0000/0020/A00000020/B.jpg", "use_yn": "Y", "alt_text": "", "sort_seq": 2},
+    {"path": "10/0000/0020/A00000020/A.jpg", "use_yn": "Y", "alt_text": "", "sort_seq": 1},
+    {"path": "10/0000/0020/A00000020/hidden.jpg", "use_yn": "N", "alt_text": "", "sort_seq": 3},
+]}}
+DESC_HTML = {"data": {"descriptionTypeCode": "10", "goodsDetailImages": [], "descriptionContents":
+    '<div><p>촉촉한 <b>선크림</b></p><img src="//image.oliveyoung.co.kr/uploads/images/editor/QuickUpload/a1.jpg">'
+    '<img class="s-lazy" data-src="https://image.oliveyoung.co.kr/uploads/images/editor/QuickUpload/a2.jpg" src="/blank.gif">'
+    '<img src="https://image.oliveyoung.co.kr/uploads/images/thumbnails/t.jpg"></div>'}}
+ARTICLE = {"data": {"articleInfoList": [{"title": "화장품", "items": [
+    {"title": "내용물의 용량 또는 중량", "content": "50ml+50ml"},
+    {"title": "사용방법", "content": "적당량을 덜어<br>골고루 펴 바릅니다"},
+    {"title": "화장품법에 따라 기재해야 하는 모든 성분",
+     "content": "정제수, 부틸렌글라이콜, 1,2-헥산다이올, 나이아신아마이드(2%), 향료(리날룰, 리모넨)"},
+]}], "certifications": []}}
+ARTICLE_SET = {"data": {"articleInfoList": [
+    {"title": "본품", "items": [{"title": "화장품법에 따라 기재해야 하는 모든 성분", "content": "정제수, 글리세린"}]},
+    {"title": "증정품", "items": [{"title": "화장품법에 따라 기재해야 하는 모든 성분", "content": "정제수, 알로에베라잎즙"}]},
+]}}
+
+
+class DetailTests(unittest.TestCase):
+    def test_description_image_type(self):
+        from beautyscope.sites.oliveyoung import DETAIL_IMAGE_BASE, description_images
+        kind, urls, _ = description_images(DESC_IMAGE)
+        self.assertEqual(kind, "image")
+        self.assertEqual(urls, [DETAIL_IMAGE_BASE + "10/0000/0020/A00000020/A.jpg",
+                                DETAIL_IMAGE_BASE + "10/0000/0020/A00000020/B.jpg"])   # 화면 순서, 숨긴 이미지 제외
+
+    def test_description_html_type(self):
+        from beautyscope.sites.oliveyoung import description_images
+        kind, urls, text = description_images(DESC_HTML)
+        self.assertEqual(kind, "html")
+        self.assertEqual(urls, ["https://image.oliveyoung.co.kr/uploads/images/editor/QuickUpload/a1.jpg",
+                                "https://image.oliveyoung.co.kr/uploads/images/editor/QuickUpload/a2.jpg"])
+        self.assertIn("촉촉한 선크림", text)
+
+    def test_article_notice_and_ingredients(self):
+        from beautyscope.sites.oliveyoung import article_notice, notice_ingredients
+        n = article_notice(ARTICLE)
+        self.assertEqual(n[0]["items"]["사용방법"], "적당량을 덜어\n골고루 펴 바릅니다")
+        self.assertTrue(notice_ingredients(n).startswith("정제수, 부틸렌글라이콜"))
+        both = notice_ingredients(article_notice(ARTICLE_SET))
+        self.assertEqual(both, "[본품]\n정제수, 글리세린\n\n[증정품]\n정제수, 알로에베라잎즙")
+
+    def test_split_ingredients(self):
+        from beautyscope.analyze import split_ingredients
+        rows = split_ingredients("정제수, 부틸렌글라이콜, 1,2-헥산다이올, 나이아신아마이드(2%), 향료(리날룰, 리모넨)")
+        self.assertEqual([r["ingredient"] for r in rows],
+                         ["정제수", "부틸렌글라이콜", "1,2-헥산다이올", "나이아신아마이드(2%)", "향료(리날룰, 리모넨)"])
+        rows = split_ingredients("[본품]\n정제수, 글리세린\n\n[증정품]\n정제수, 알로에베라잎즙")
+        self.assertEqual([(r["section"], r["order"], r["ingredient"]) for r in rows],
+                         [("본품", 1, "정제수"), ("본품", 2, "글리세린"), ("증정품", 1, "정제수"), ("증정품", 2, "알로에베라잎즙")])
+
+    def test_product_fills_images_and_notice(self):
+        from beautyscope.sites.oliveyoung import page_options
+        self.assertEqual(page_options(DETAIL_WITH_OPTIONS, "A000001004727"),
+                         ([{"standardCode": "8800368604184", "optionName": ""}], False))
+        st = tmp_store()
+        sess = FakeSession([FakeResp(200, DETAIL_WITH_OPTIONS), FakeResp(200, json.dumps(DESC_IMAGE)),
+                            FakeResp(200, json.dumps(ARTICLE))])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        p = oy.product("A000001004727")
+        self.assertEqual(len(p.detail_images), 2)
+        self.assertIn("나이아신아마이드(2%)", p.ingredients)
+        m, url, kw = sess.calls[1]
+        self.assertEqual((m, url, kw["params"]), ("GET", "https://www.oliveyoung.co.kr/goods/api/v1/description",
+                                                  {"goodsNumber": "A000001004727"}))
+        m, url, kw = sess.calls[2]
+        self.assertEqual((m, url), ("POST", "https://www.oliveyoung.co.kr/goods/api/v1/article"))
+        self.assertEqual(kw["json"], {"goodsNumber": "A000001004727", "liquorFlag": False,
+                                      "goodsOptionInfoList": [{"standardCode": "8800368604184", "optionName": ""}]})
+        # 저장 후 검색 목록에서 같은 상품을 다시 저장해도 상세 정보는 남는다
+        st.upsert_product(p)
+        from beautyscope.models import Product
+        st.upsert_product(Product(site="oliveyoung", product_id="A000001004727", url="u", name="검색 이름", price=30000))
+        row = st.get_product("oliveyoung", "A000001004727")
+        self.assertEqual((row["name"], len(row["detail_images"]), row["notice"][0]["title"]), ("검색 이름", 2, "화장품"))
+        self.assertIn("1,2-헥산다이올", row["ingredients"])
+
+    def test_basic_product_is_one_request(self):
+        st = tmp_store()
+        sess = FakeSession([FakeResp(200, DETAIL_WITH_OPTIONS)])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        p = oy.product("A000001004727", details=False)
+        self.assertEqual((len(sess.calls), p.detail_images), (1, []))
+
+    def test_description_falls_back_to_mobile_host_and_saves_bad_response(self):
+        st = tmp_store()
+        sess = FakeSession([FakeResp(200, DETAIL_WITH_OPTIONS), FakeResp(404, "<html>not found</html>"),
+                            FakeResp(200, json.dumps(DESC_IMAGE)), FakeResp(200, "<html>oops</html>"),
+                            FakeResp(200, "still not json")])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        p = oy.product("A000001004727")
+        self.assertEqual(sess.calls[2][1], "https://m.oliveyoung.co.kr/goods/api/v1/description")
+        self.assertEqual(len(p.detail_images), 2)
+        self.assertEqual(p.notice, [])
+        saved = list((Path(_os.environ["BEAUTYSCOPE_DATA"]) / "debug").glob("*article_api*"))
+        self.assertTrue(saved)
+
+    def test_old_db_gets_new_columns(self):
+        import sqlite3
+        d = tempfile.mkdtemp()
+        db = sqlite3.connect(f"{d}/old.db")
+        db.execute("CREATE TABLE products (site TEXT NOT NULL, product_id TEXT NOT NULL, url TEXT, name TEXT, brand TEXT, "
+                   "price INTEGER, list_price INTEGER, currency TEXT, rating REAL, review_count INTEGER, image_url TEXT, "
+                   "category TEXT, ingredients TEXT, extra TEXT, updated_at TEXT, PRIMARY KEY (site, product_id))")
+        db.commit(); db.close()
+        st = Store(f"{d}/old.db")
+        from beautyscope.models import Product
+        st.upsert_product(Product(site="s", product_id="1", url="u", detail_images=["a"], notice=[{"title": "t", "items": {}}]))
+        self.assertEqual(st.get_product("s", "1")["detail_images"], ["a"])
+
+    def test_export_writes_product_and_ingredients(self):
+        from beautyscope import analyze
+        from beautyscope.models import Product
+        st = tmp_store()
+        st.upsert_product(Product(site="oliveyoung", product_id="A1", url="u", name="크림",
+                                  ingredients="정제수, 글리세린, 1,2-헥산다이올"))
+        files = analyze.export(st, "oliveyoung", "A1", tempfile.mkdtemp())
+        ing = [f for f in files if f.endswith("_ingredients.csv")][0]
+        lines = Path(ing).read_text(encoding="utf-8-sig").splitlines()
+        self.assertEqual(lines, ["section,order,ingredient", ",1,정제수", ",2,글리세린", ",3,\"1,2-헥산다이올\""])
+        self.assertTrue(any(f.endswith("_product.json") for f in files))
+
+
+class ImageTests(unittest.TestCase):
+    def _png(self, w, h, color):
+        from io import BytesIO
+        from PIL import Image
+        b = BytesIO()
+        Image.new("RGB", (w, h), color).save(b, "PNG")
+        return b.getvalue()
+
+    def test_plan_parts(self):
+        from beautyscope.images import plan_parts
+        # 조각 경계에서 나눔
+        self.assertEqual(plan_parts([3000, 3000], 5000), [[(0, 0, 3000)], [(1, 0, 3000)]])
+        self.assertEqual(plan_parts([2000, 2000, 2000], 5000), [[(0, 0, 2000), (1, 0, 2000)], [(2, 0, 2000)]])
+        # 한 조각이 최대 높이보다 길면 잘라서 나눔
+        self.assertEqual(plan_parts([12000], 5000), [[(0, 0, 5000)], [(0, 5000, 10000)], [(0, 10000, 12000)]])
+
+    def test_download_and_merge(self):
+        from PIL import Image
+        from beautyscope import images
+
+        class BinResp(FakeResp):
+            def __init__(self, content, ctype="image/png", status=200):
+                super().__init__(status, "", "https://img/", {"Content-Type": ctype})
+                self.content = content
+
+        st = tmp_store()
+        sess = FakeSession([BinResp(self._png(800, 1200, "red")), BinResp(self._png(860, 1500, "blue")),
+                            BinResp(b"", "text/html", 404)])
+        f = Fetcher("oliveyoung_img", st, FetchSettings(**FAST), session=sess)
+        root = Path(tempfile.mkdtemp())
+        prod = {"product_id": "A1", "name": "크림", "detail_images": ["https://img/1.jpg", "https://img/2.jpg", "https://img/3.jpg"]}
+        m = images.collect(f, "oliveyoung", prod, root, max_height=2000)
+        self.assertEqual([r["status"] for r in m["pieces"]], ["ok", "ok", "HTTP 404"])
+        self.assertEqual(m["merged"], ["A1_part1.jpg", "A1_part2.jpg"])
+        a = Image.open(root / "oliveyoung" / "A1" / "A1_part1.jpg")
+        b = Image.open(root / "oliveyoung" / "A1" / "A1_part2.jpg")
+        self.assertEqual((a.size, b.size), ((800, 1200), (860, 1500)))
+        self.assertTrue((root / "oliveyoung" / "A1" / "images.json").exists())
+        # 다시 돌리면 받은 조각은 다시 받지 않는다 (실패한 3번만 다시 요청)
+        sess.responses = [BinResp(self._png(860, 300, "green"))]
+        m = images.collect(f, "oliveyoung", prod, root, max_height=65000)
+        self.assertEqual([r["status"] for r in m["pieces"]], ["cached", "cached", "ok"])
+        self.assertEqual(len(sess.calls), 4)
+        one = Image.open(root / "oliveyoung" / "A1" / "A1_part1.jpg")
+        self.assertEqual(one.size, (860, 3000))
+        self.assertFalse((root / "oliveyoung" / "A1" / "A1_part2.jpg").exists())
+
+
 class CliTests(unittest.TestCase):
     def test_probe_with_fake_site(self):
         from beautyscope import cli

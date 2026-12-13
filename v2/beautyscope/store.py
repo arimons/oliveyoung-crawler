@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS products (
     site TEXT NOT NULL, product_id TEXT NOT NULL,
     url TEXT, name TEXT, brand TEXT, price INTEGER, list_price INTEGER, currency TEXT,
     rating REAL, review_count INTEGER, image_url TEXT, category TEXT, ingredients TEXT,
-    extra TEXT, updated_at TEXT,
+    detail_images TEXT, notice TEXT, extra TEXT, updated_at TEXT,
     PRIMARY KEY (site, product_id)
 );
 CREATE TABLE IF NOT EXISTS reviews (
@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS cooldown (
 """
 
 
+# 예전 버전에서 만든 DB 에 나중에 생긴 칸을 붙인다
+ADDED_PRODUCT_COLUMNS = {"detail_images": "TEXT", "notice": "TEXT"}
+JSON_PRODUCT_COLUMNS = ("extra", "detail_images", "notice")
+# 검색·랭킹 목록에는 없는 상세 정보. 목록에서 같은 상품을 다시 저장해도 지워지지 않게 한다
+DETAIL_COLUMNS = ("ingredients", "detail_images", "notice")
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -46,11 +53,24 @@ class Store:
         self.db = sqlite3.connect(str(self.path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(products)")}
+        for col, typ in ADDED_PRODUCT_COLUMNS.items():
+            if col not in have:
+                self.db.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
+        self.db.commit()
 
     # ── 상품 ─────────────────────────────────────────
     def upsert_product(self, p: Product) -> None:
         d = p.to_dict()
-        d["extra"] = json.dumps(d["extra"], ensure_ascii=False)
+        old = self.get_product(p.site, p.product_id)
+        if old:
+            for col in DETAIL_COLUMNS:
+                if not d.get(col) and old.get(col):
+                    d[col] = old[col]
+            if old.get("extra"):
+                d["extra"] = {**old["extra"], **(d.get("extra") or {})}
+        for col in JSON_PRODUCT_COLUMNS:
+            d[col] = json.dumps(d[col], ensure_ascii=False)
         d["updated_at"] = _now()
         cols = ", ".join(d)
         ph = ", ".join(f":{k}" for k in d)
@@ -59,7 +79,15 @@ class Store:
 
     def get_product(self, site: str, product_id: str) -> Optional[dict]:
         r = self.db.execute("SELECT * FROM products WHERE site=? AND product_id=?", (site, product_id)).fetchone()
-        return dict(r) if r else None
+        if not r:
+            return None
+        d = dict(r)
+        for col in JSON_PRODUCT_COLUMNS:
+            try:
+                d[col] = json.loads(d[col]) if d.get(col) else ({} if col == "extra" else [])
+            except (TypeError, ValueError):
+                pass
+        return d
 
     # ── 리뷰 ─────────────────────────────────────────
     def add_reviews(self, reviews: Iterable[Review]) -> int:

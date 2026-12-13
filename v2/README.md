@@ -71,6 +71,7 @@ python -m beautyscope probe
 python -m beautyscope search 선크림 --limit 20
 python -m beautyscope ranking --limit 20
 python -m beautyscope product "https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=A000001004778"
+python -m beautyscope images A000001004778      # 상세 설명 이미지 받기 + 이어 붙이기
 python -m beautyscope reviews A000001004778 --max 100
 python -m beautyscope reviews A000001004778 --since 2026-12-01
 ```
@@ -96,6 +97,23 @@ python -m beautyscope reviews A000001004778 --since 2026-12-01
 
 랭킹과 상품 상세는 브라우저 없이 바로 읽힙니다. 상세의 평점과 리뷰 수는 페이지가 뜬 뒤 따로 오기 때문에 HTML 만으로는 비어 있고, 리뷰 데이터 주소를 찾으면 함께 채워집니다.
 
+## 상세 설명 이미지와 전성분은 어디서 오나
+
+새 디자인 상품 페이지는 '상품설명' 칸과 '상품정보 제공고시' 칸을 페이지가 뜬 뒤 따로 받아 채웁니다. 주소는 상품 페이지 자체 스크립트(정적 파일)에서 확인했어요 (2026-12-13).
+
+- 상품설명: `GET www.oliveyoung.co.kr/goods/api/v1/description?goodsNumber=상품번호`. 이미지형이면 조각 이미지 목록(순서 번호 포함)이, HTML 형이면 편집기로 만든 HTML 이 와요. 둘 다 화면 순서대로 이미지 주소를 뽑아요.
+- 상품정보 제공고시: `POST www.oliveyoung.co.kr/goods/api/v1/article` (상품번호와 옵션의 표준코드를 보냄). '화장품법에 따라 기재해야 하는 모든 성분' 칸이 전성분이에요.
+
+`product` 는 상세 페이지 1번 + 이 두 주소 1번씩, 모두 3번 요청해서 `detail_images`(이미지 주소), `notice`(고시 표 전체), `ingredients`(전성분)를 채워요. `--basic` 을 주면 예전처럼 상세 페이지만 읽어요. 응답을 못 읽으면 `data/debug/` 에 저장해요. 주소가 바뀌면 `beautyscope.json` 의 `oliveyoung.description_api` / `article_api` 로 덮어쓸 수 있어요.
+
+`images` 는 저장된 이미지 주소를 받아 `data/images/oliveyoung/상품번호/` 아래에 둡니다.
+
+- `pieces/001.jpg …`: 조각 원본, 화면 순서대로. 이미 받은 조각은 다시 받지 않아요.
+- `상품번호_part1.jpg …`: 조각을 세로로 이어 붙인 것. 한 장 높이가 `--max-height`(기본 65,000px)를 넘으면 조각 경계에서 나누고, 조각 하나가 그보다 길면 그 조각을 잘라요.
+- `images.json`: 조각과 이어 붙인 파일 목록. 이미지 분석 단계는 이 파일을 읽어요 (수집과 분리).
+
+이미지 서버(image.oliveyoung.co.kr) 요청은 수가 많아서 0.5초 간격으로 보내고, 하루 한도는 `oliveyoung_img` 로 따로 세요. AI 로 글자를 읽힐 거면 `--max-height 4000` 처럼 짧게 나누는 게 좋아요. 아주 긴 그림은 AI 가 줄여서 보기 때문에 작은 글자가 뭉개져요.
+
 ## 리뷰는 어디서 오나
 
 올리브영 리뷰는 페이지가 뜬 뒤 `m.oliveyoung.co.kr/review/api/v2/reviews/cursor` 라는 주소로 따로 받아 보여 줍니다 (2026-12-13 평소 크롬의 개발자 도구로 확인). `reviews` 는 처음부터 이 주소로 최신순 10개씩 받아서 브라우저가 필요 없어요. 화면은 스크롤 끝에 닿을 때마다 다음 10개를 부르는데, 이때 페이지 번호 대신 직전 묶음의 위치 값(cursorId)을 보내요. 수집기도 같은 방식으로 다음 묶음을 불러요.
@@ -106,10 +124,12 @@ python -m beautyscope reviews A000001004778 --since 2026-12-01
 
 ```bash
 python -m beautyscope stats A000001004778       # 리뷰 수, 평균 평점, 별점 분포, 월별 리뷰 수
-python -m beautyscope export A000001004778      # exports/ 에 CSV 와 텍스트 파일
+python -m beautyscope export A000001004778      # exports/ 에 리뷰 CSV·텍스트, 상품 JSON(고시 표 포함), 전성분 CSV
 python -m beautyscope cooldown                  # 쉬는 중인지, 오늘 요청 수
 python -m beautyscope cooldown --clear          # 쉬는 시간 직접 해제
 ```
+
+전성분 CSV(`…_ingredients.csv`)는 한 줄에 한 성분이고 `section, order, ingredient` 칸이 있어요. 기획세트처럼 고시 표가 구성품별로 여러 개면 section 에 구성품 이름이 들어가요. `1,2-헥산다이올` 처럼 이름 안의 쉼표와 괄호 안 쉼표는 나누지 않아요.
 
 ## 테스트 (인터넷 없이)
 
