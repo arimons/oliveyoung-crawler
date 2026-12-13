@@ -376,14 +376,25 @@ class SephoraCarouselTest(unittest.TestCase):
         html = ('{"productVideos":[{"filePath":"6393036953112","videoUrl":"https://www.sephora.com/6393036953112"},'
                 '{"filePath":"6393560326112","videoUrl":"https://www.sephora.com/6393560326112"}]}'
                 '<a href="https://www.sephora.com/product/x">not a video</a>')
-        self.assertEqual(Sephora.videos(html), ["https://www.sephora.com/6393036953112",
-                                                "https://www.sephora.com/6393560326112"])
+        # Brightcove 주소가 페이지에 없으면 계정 번호 기본값으로 플레이어 주소를 만든다
+        bc = "https://players.brightcove.net/6072792324001/default_default/index.html?videoId="
+        self.assertEqual(Sephora.videos(html), [bc + "6393036953112", bc + "6393560326112"])
+        self.assertEqual(Sephora.video_ids(Sephora.videos(html)), ["6393036953112", "6393560326112"])
 
     def test_sephora_video_same_id_listed_once(self):
         # 같은 영상(ID 6393560326112)이 productVideos 와 Brightcove 플레이어 주소로 두 번 나와도 한 번만 저장
         html = ('{"productVideos":[{"videoUrl":"https://www.sephora.com/6393560326112"}],'
                 '"embedUrl":"http://players.brightcove.net/6072792324001/default_default/index.html?videoId=6393560326112"}')
-        self.assertEqual(Sephora.videos(html), ["https://www.sephora.com/6393560326112"])
+        self.assertEqual(Sephora.videos(html), [
+            "https://players.brightcove.net/6072792324001/default_default/index.html?videoId=6393560326112"])
+
+    def test_sephora_video_addresses_all_brightcove(self):
+        # 사용자 맥 결과처럼 첫 영상은 세포라 주소만, 둘째 영상은 Brightcove 주소가 먼저 나와도 둘 다 Brightcove 형식으로
+        html = ('{"videoUrl":"https://www.sephora.com/6393036953112"}'
+                '<iframe src="http://players.brightcove.net/6072792324001/default_default/index.html?videoId=6393560326112"></iframe>'
+                '{"videoUrl":"https://www.sephora.com/6393560326112"}')
+        bc = "https://players.brightcove.net/6072792324001/default_default/index.html?videoId="
+        self.assertEqual(Sephora.videos(html), [bc + "6393036953112", bc + "6393560326112"])
 
 
 class GalleryDownloadTest(unittest.TestCase):

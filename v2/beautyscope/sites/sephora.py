@@ -38,6 +38,8 @@ log = logging.getLogger("beautyscope.sephora")
 
 PID_RE = re.compile(r"(?:^|[-/])(P\d{4,8})(?:$|[?#/&])")
 BARE_RE = re.compile(r"^P\d{4,8}$")
+# 2026-12-13 실제 세포라 페이지의 Brightcove 계정 번호. 페이지에서 계정 번호를 못 찾을 때만 쓴다.
+BRIGHTCOVE_ACCOUNT = "6072792324001"
 SKU_IMG_RE = re.compile(r"/productimages/sku/s(\d{5,9})-([a-z0-9\-]+?)(?:-zoom|-\d+)?\.(?:jpg|jpeg|png|webp)", re.I)
 PASSKEY_RE = KEY_PATTERNS["passkey"]
 # Bazaarvoice 가 사이트마다 주는 설정 스크립트 (여기에 공개 열쇠 passkey 가 들어 있다)
@@ -231,6 +233,9 @@ class Sephora(SiteAdapter):
         videos = self.videos(html)
         if videos:
             p.extra["videos"] = videos
+            ids = self.video_ids(videos)
+            if ids:
+                p.extra["video_ids"] = ids
         p.extra["review_key_found"] = bool(self.config.get("bv_passkey") or _passkey(html))
         if p.rating is None or p.review_count is None:     # 화면 글자에서 (예: "4.6 out of 5 stars", "322 reviews")
             text = soup.get_text(" ", strip=True)[:60000]
@@ -289,7 +294,17 @@ class Sephora(SiteAdapter):
 
     @staticmethod
     def videos(html: str) -> list[str]:
-        """캐러셀에 같이 나오는 상품 영상 주소 (예전 sephora.py 와 같은 방식으로 페이지 글자에서 찾음). 영상 파일은 받지 않고 주소만 저장."""
+        """캐러셀에 같이 나오는 상품 영상 주소 (예전 sephora.py 와 같은 방식으로 페이지 글자에서 찾음). 영상 파일은 받지 않고 주소만 저장.
+
+        세포라 영상은 Brightcove 에 올라가 있어서 한 영상이 세포라 주소(sephora.com/<영상 번호>)와
+        Brightcove 플레이어 주소(players.brightcove.net/<계정>/<플레이어>/index.html?videoId=<영상 번호>)로 함께 나온다.
+        영상 번호로 묶어 한 번만 저장하고, 주소는 모두 Brightcove 플레이어 주소로 통일한다 (2026-12-13 사용자 결정).
+        """
+        text = html.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&")
+        bc = re.search(r"players\.brightcove\.net/(\d+)/([A-Za-z0-9_\-]+)/", text)
+        acct = re.search(r'(?:data-account|"accountId"|"brightcoveAccountId")\s*[=:]\s*"?(\d{6,})', text)
+        account = bc.group(1) if bc else (acct.group(1) if acct else BRIGHTCOVE_ACCOUNT)
+        player = bc.group(2) if bc else "default_default"
         out: list[str] = []
         seen: set[str] = set()
         cands = [m.group(1) for m in re.finditer(r'"(?:embedUrl|contentUrl|videoUrl|video_url|videoFile|filePath)"\s*:\s*"((?:[^"\\]|\\.)+)"', html, re.I)]
@@ -297,17 +312,25 @@ class Sephora(SiteAdapter):
         for c in cands:
             u = _abs(c.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&"))
             low = u.lower()
-            # 세포라 productVideos 의 videoUrl 은 https://www.sephora.com/<영상 ID> 형식이라 따로 허용한다.
+            # 세포라 productVideos 의 videoUrl 은 https://www.sephora.com/<영상 번호> 형식이라 따로 허용한다.
             sephora_video = "sephora.com/" in low and re.search(r"/\d{6,}$", u) is not None
             if not low.startswith("http") or not (sephora_video or any(t in low for t in (".mp4", ".m3u8", "youtube.com", "youtu.be", "vimeo.com", "brightcove"))):
                 continue
-            # 같은 영상이 여러 주소로 나오면 영상 ID 가 같은 것은 한 번만 저장한다 (예: productVideos 와 Brightcove 플레이어 주소).
-            m_id = re.search(r"/(\d{6,})$", u) or re.search(r"videoId=(\d+)", u)
-            key = m_id.group(1) if m_id else u
+            m_id = re.search(r"/(\d{6,})$", u) if sephora_video else re.search(r"brightcove.*[?&]videoId=(\d+)", u, re.I)
+            if m_id:
+                key = m_id.group(1)
+                u = f"https://players.brightcove.net/{account}/{player}/index.html?videoId={key}"
+            else:
+                key = u
             if key not in seen:
                 seen.add(key)
                 out.append(u)
         return out[:10]
+
+    @staticmethod
+    def video_ids(urls: list[str]) -> list[str]:
+        """Brightcove 영상 번호만 따로 (주소가 바뀌어도 이 번호로 같은 영상을 찾을 수 있다)."""
+        return [m.group(1) for u in urls for m in [re.search(r"[?&]videoId=(\d+)", u)] if m]
 
     # ── 리뷰 (Bazaarvoice) ──────────────────────────────
     def review_key(self, pid: str, sku: str = "", use_browser: bool = True) -> str:

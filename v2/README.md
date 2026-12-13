@@ -143,7 +143,7 @@ python -m beautyscope --no-browser export "$URL"
 - 리뷰 서비스의 공개 열쇠는 수집기가 스스로 찾아요. 세포라는 예전 수집기처럼 상품 페이지 안의 `bvApi_rwdRating_desktop_read` 의 token 을 읽고(브라우저 안 씀, 세포라는 화면 없는 브라우저를 Access Denied 로 막음), 없으면 페이지가 불러오는 스크립트 몇 개를 봐요. 얼타는 페이지 → 스크립트 → (`--no-browser` 없을 때) 화면 없는 브라우저 순. 찾은 값은 `data/site_keys.json` 에 저장돼요. 직접 넣고 싶으면 `beautyscope.json` 의 `sephora.bv_passkey` / `ulta.pr_merchant_id`, `ulta.pr_api_key`.
 - 아마존은 한국에서 열면 가격을 원화로 보여 줘요. 수집기는 달러로 달라고 요청하고(`i18n-prefs=USD`), 그래도 다른 통화면 `currency` 칸에 그 통화를 적고 경고를 띄워요. 원래 글자는 `extra.price_text`.
 - 세포라·얼타는 상품 설명이 글이라 '상세 설명 이미지'가 없어요(0장이 정상). 사진은 `gallery/`.
-- 세포라 사진은 예전 수집기가 캐러셀(사진을 누르면 열리는 확대 보기)에서 모으던 것과 같은 묶음(main, av-01, av-02 …)이에요. 상품 JSON 목록과 페이지 글자 안의 사진을 합쳐서 모으고, 크기 지정 없이 원본 크기(-zoom)로 받아요. 캐러셀 속 영상은 주소만 `extra.videos` 에 저장해요(파일은 안 받음).
+- 세포라 사진은 예전 수집기가 캐러셀(사진을 누르면 열리는 확대 보기)에서 모으던 것과 같은 묶음(main, av-01, av-02 …)이에요. 상품 JSON 목록과 페이지 글자 안의 사진을 합쳐서 모으고, 크기 지정 없이 원본 크기(-zoom)로 받아요. 캐러셀 속 영상은 주소만 `extra.videos` 에 저장해요(파일은 안 받음). 세포라 영상은 Brightcove 에 올라가 있어서, 같은 영상이 여러 주소로 나와도 영상 번호로 묶어 한 번만, 모두 Brightcove 플레이어 주소(`players.brightcove.net/.../index.html?videoId=번호`)로 저장하고, 번호는 `extra.video_ids` 에 따로 적어요.
 - 이름을 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 그 파일로 읽는 규칙을 고칩니다.
 - 아마존 'Robot Check' 화면도 다른 확인 화면처럼 풀지 않고 멈춰요.
 
