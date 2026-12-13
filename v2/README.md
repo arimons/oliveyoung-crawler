@@ -96,17 +96,11 @@ python -m beautyscope reviews A000001004778 --since 2026-12-01
 
 랭킹과 상품 상세는 브라우저 없이 바로 읽힙니다. 상세의 평점과 리뷰 수는 페이지가 뜬 뒤 따로 오기 때문에 HTML 만으로는 비어 있고, 리뷰 데이터 주소를 찾으면 함께 채워집니다.
 
-## 리뷰 수집을 브라우저 없이 바꾸는 방법 (한 번만)
+## 리뷰는 어디서 오나
 
-올리브영 리뷰는 페이지가 뜬 뒤 따로 데이터(JSON)를 받아와서 보여 줍니다. 그 데이터 주소를 한 번 찾아 두면 그다음부터는 브라우저 없이 가볍게 모을 수 있어요.
+올리브영 리뷰는 페이지가 뜬 뒤 `m.oliveyoung.co.kr/review/api/v2/reviews/cursor` 라는 주소로 따로 받아 보여 줍니다 (2026-12-13 평소 크롬의 개발자 도구로 확인). `reviews` 는 처음부터 이 주소로 최신순 10개씩 받아서 브라우저가 필요 없어요.
 
-```bash
-python -m beautyscope discover A000001004778
-```
-
-`data/discover_oliveyoung_A000001004778.json` 에 페이지가 받아온 데이터 주소 목록이 리뷰처럼 보이는 순서로 정리됩니다. 맨 위 후보의 주소와 페이지 번호 이름을 `beautyscope.json` 의 `oliveyoung.review_api` 에 적으면 됩니다 (`beautyscope.example.json` 참고). 주소 안의 상품번호, 페이지 번호, 페이지 크기 자리에는 `{goods_no}`, `{page}`, `{size}` 를 넣어요.
-
-설정이 없으면 `reviews` 는 브라우저로 리뷰 탭을 열어 스크롤하면서 모으고, 찾은 주소 후보를 `data/oliveyoung_review_api_hint.json` 에 남깁니다. `--no-browser` 를 붙이면 브라우저를 쓰지 않아요.
+이 주소에서 리뷰를 하나도 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 주소나 보내는 값이 바뀌면 `beautyscope.json` 의 `oliveyoung.review_api` 로 덮어쓸 수 있고 (`beautyscope.example.json` 참고), `false` 로 두면 예전처럼 브라우저로 리뷰 탭을 열어 모아요. 주소를 다시 찾아야 하면 위의 '데이터 주소를 직접 찾는 방법'을 따라 하세요.
 
 ## 3단계: 분석용으로 꺼내기
 

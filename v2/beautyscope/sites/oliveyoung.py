@@ -59,6 +59,24 @@ DEFAULT_SEARCH_API: dict = {
 }
 
 
+# 2026-12-13 사용자가 평소 크롬 개발자 도구에서 확인한 리뷰 목록 요청 (리뷰 탭에서 '최신순' 으로 보낸 것).
+# page 는 0 부터, sortType=DATETIME_DESC 가 최신순. beautyscope.json 의 oliveyoung.review_api 로 덮어쓸 수 있다.
+DEFAULT_REVIEW_API: dict = {
+    "method": "POST",
+    "url": "https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor",
+    "headers": {
+        "Accept": "application/json, text/plain, */*",
+        "Origin": "https://www.oliveyoung.co.kr",
+    },
+    "referer": "https://www.oliveyoung.co.kr/",
+    "body": {"goodsNumber": "{goods_no}", "page": "{page}", "size": "{size}",
+             "sortType": "DATETIME_DESC", "reviewType": "ALL"},
+    "first_page": 0,
+    "page_size": 10,
+    "max_pages": 50,
+}
+
+
 def _int(s: Any) -> Optional[int]:
     if s is None:
         return None
@@ -138,16 +156,21 @@ def _deep_find(obj: Any, keys: tuple[str, ...], depth: int = 0) -> Any:
     return None
 
 
-def _fill(template: Any, values: dict) -> Any:
+def _fill(template: Any, values: dict, keep_types: bool = False) -> Any:
+    """{name} 자리를 값으로 채운다. keep_types=True 면 "{page}" 처럼 자리 하나뿐인 값은 숫자 그대로 넣는다 (JSON 본문용)."""
+    if keep_types and isinstance(template, str):
+        m = re.fullmatch(r"\{(\w+)\}", template)
+        if m and m.group(1) in values:
+            return values[m.group(1)]
     if isinstance(template, str):
         out = template
         for k, v in values.items():
             out = out.replace("{" + k + "}", str(v))
         return out
     if isinstance(template, dict):
-        return {k: _fill(v, values) for k, v in template.items()}
+        return {k: _fill(v, values, keep_types) for k, v in template.items()}
     if isinstance(template, list):
-        return [_fill(v, values) for v in template]
+        return [_fill(v, values, keep_types) for v in template]
     return template
 
 
@@ -217,13 +240,13 @@ class OliveYoung(SiteAdapter):
                     "start": (page - int(api.get("first_page", 1))) * size}
             r = self.http.request(method, _fill(api["url"], vals), params=_fill(api.get("params"), vals),
                                   data=_fill(api.get("data"), vals) if method != "GET" else None,
-                                  json_body=_fill(api.get("body"), vals) if method != "GET" else None,
+                                  json_body=_fill(api.get("body"), vals, True) if method != "GET" else None,
                                   headers=api.get("headers"), referer=self.search_url(keyword),
                                   expect_html=False)
             batch = [p for p in self.products_from_response(r.text, cat) if p.product_id not in seen]
             if not batch:
                 if not out:
-                    self._save_list_response(r.text)
+                    self._save_list_response(r.text, "search_api")
                 break
             for p in batch:
                 seen.add(p.product_id)
@@ -233,17 +256,19 @@ class OliveYoung(SiteAdapter):
             page += 1
         return out[:limit]
 
-    def _save_list_response(self, text: str) -> None:
-        """목록 주소에서 상품을 하나도 못 읽었을 때, 받은 응답을 그대로 남긴다 (요청을 더 보내지 않고 고칠 수 있게)."""
+    def _save_list_response(self, text: str, label: str = "search_api") -> None:
+        """목록 주소에서 하나도 못 읽었을 때, 받은 응답을 그대로 남긴다 (요청을 더 보내지 않고 고칠 수 있게)."""
         import os
         d = Path(os.environ.get("BEAUTYSCOPE_DATA", "data")) / "debug"
+        what = "리뷰" if label.startswith("review") else "상품"
         try:
             d.mkdir(parents=True, exist_ok=True)
-            path = d / f"{time.strftime('%Y%m%d_%H%M%S')}_oliveyoung_search_api.txt"
+            path = d / f"{time.strftime('%Y%m%d_%H%M%S')}_oliveyoung_{label}.txt"
             path.write_text(text or "", encoding="utf-8")
-            log.warning("검색 목록 주소에서 상품을 읽지 못했어요. 받은 응답을 %s 에 저장했어요. 이 파일을 보내 주면 읽는 방법을 맞출 수 있어요.", path)
+            log.warning("%s 목록 주소에서 %s를 읽지 못했어요. 받은 응답을 %s 에 저장했어요. 이 파일을 보내 주면 읽는 방법을 맞출 수 있어요.",
+                        what, what, path)
         except OSError:
-            log.warning("검색 목록 주소에서 상품을 읽지 못했어요.")
+            log.warning("%s 목록 주소에서 %s를 읽지 못했어요.", what, what)
 
     def products_from_response(self, text: str, category: str = "") -> list[Product]:
         """목록 응답 하나에서 상품 읽기: HTML 조각이면 카드로, JSON 이면 안쪽 상품/HTML 조각을 찾아서."""
@@ -608,12 +633,12 @@ class OliveYoung(SiteAdapter):
     # ── 리뷰 ──────────────────────────────────────────
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300) -> list[Review]:
         gid = self.parse_id(product_id)
-        api = self.config.get("review_api")
+        api = self.config.get("review_api", DEFAULT_REVIEW_API)
         if api:
             return self._reviews_http(gid, api, since, max_reviews)
         if not self.allow_browser:
             raise RuntimeError(
-                "리뷰 데이터 주소(review_api)가 아직 설정되지 않았어요. 먼저 `discover` 로 찾거나 --browser 를 허용하세요."
+                "리뷰 데이터 주소(review_api)를 꺼 두었어요. beautyscope.json 에서 review_api 를 지우거나 브라우저 사용을 허용하세요."
             )
         return self._reviews_browser(gid, since, max_reviews)
 
@@ -627,16 +652,23 @@ class OliveYoung(SiteAdapter):
             vals = {"goods_no": gid, "page": page, "size": size}
             url = _fill(api["url"], vals)
             r = self.http.request(method, url, params=_fill(api.get("params"), vals),
-                                  json_body=_fill(api.get("body"), vals) if method != "GET" else None,
-                                  headers=api.get("headers"), referer=self.product_url(gid) + "&tab=review",
+                                  data=_fill(api.get("data"), vals) if method != "GET" and api.get("data") else None,
+                                  json_body=_fill(api.get("body"), vals, True) if method != "GET" else None,
+                                  headers=api.get("headers"),
+                                  referer=api.get("referer") or self.product_url(gid) + "&tab=review",
                                   expect_html=False)
             try:
                 payload = r.json()
             except Exception:
                 log.warning("리뷰 응답이 JSON 이 아니에요 (HTTP %s). 설정을 확인하세요.", r.status)
+                if not out:
+                    self._save_list_response(r.text, "review_api")
                 break
-            batch = [rv for rv in extract_reviews(self.site, gid, payload) if rv.review_id not in seen]
+            got = extract_reviews(self.site, gid, payload)
+            batch = [rv for rv in got if rv.review_id not in seen]
             if not batch:
+                if not seen:
+                    self._save_list_response(r.text, "review_api")
                 break
             for rv in batch:
                 seen.add(rv.review_id)
@@ -647,6 +679,8 @@ class OliveYoung(SiteAdapter):
                 break
             dates = [rv.date for rv in batch if rv.date]
             if since and dates and min(dates) < since:
+                break
+            if len(got) < size:   # 마지막 페이지
                 break
             page += 1
         return out[:max_reviews]

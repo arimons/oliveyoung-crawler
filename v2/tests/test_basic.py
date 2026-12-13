@@ -285,6 +285,32 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual(dalba.extra["standard_category"], "기초화장품 > 선케어 > 선블록")
         self.assertTrue(dalba.name.startswith("[26년 어워즈"))
 
+    def test_default_review_api_is_the_cursor_request(self):
+        # 2026-12-13 사용자가 크롬 개발자 도구에서 확인한 리뷰 요청 (JSON 본문, page 0 부터, 최신순)
+        st = tmp_store()
+        def page(ids):
+            return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                                                   "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids]}})
+        sess = FakeSession([FakeResp(200, page(range(10))), FakeResp(200, page(range(10, 13)))])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        revs = oy.reviews("A000001004727", max_reviews=40)
+        self.assertEqual(len(revs), 13)
+        self.assertEqual(len(sess.calls), 2)   # 두 번째 페이지가 10개보다 적어서 멈춤
+        method, url, kw = sess.calls[0]
+        self.assertEqual((method, url), ("POST", "https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor"))
+        self.assertEqual(kw["json"], {"goodsNumber": "A000001004727", "page": 0, "size": 10,
+                                      "sortType": "DATETIME_DESC", "reviewType": "ALL"})
+        self.assertEqual(sess.calls[1][2]["json"]["page"], 1)
+        self.assertEqual(kw["headers"]["Referer"], "https://www.oliveyoung.co.kr/")
+
+    def test_review_api_unreadable_response_is_saved(self):
+        st = tmp_store()
+        sess = FakeSession([FakeResp(200, '{"모르는": "리뷰 모양"}')])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        self.assertEqual(oy.reviews("A000001004727"), [])
+        saved = sorted((Path(_os.environ["BEAUTYSCOPE_DATA"]) / "debug").glob("*_oliveyoung_review_api.txt"))
+        self.assertTrue(saved and "리뷰 모양" in saved[-1].read_text(encoding="utf-8"))
+
     def test_search_api_unreadable_response_is_saved(self):
         st = tmp_store()
         sess = FakeSession([FakeResp(200, '{"result": "모르는 모양"}')])

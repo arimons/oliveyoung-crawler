@@ -94,3 +94,12 @@
 - python -m beautyscope --db data/verify.db --no-browser search 선크림 --limit 5 (이번엔 5개가 나와야 함)
 - 리뷰: 상품 페이지 리뷰 탭에서 개발자 도구로 리뷰 목록 요청을 Copy as cURL (쿠키 지우고)
 
+2026-12-13 09:30 검색 5개 확인 (맥, 브라우저 없이). 리뷰 목록 요청 확인 (사용자, 평소 크롬 개발자 도구)
+- 리뷰: POST https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor, JSON 본문 goodsNumber, page=0, size=10, sortType=DATETIME_DESC(최신순), reviewType=ALL
+- 고친 것: reviews 가 기본으로 이 주소를 쓴다 (브라우저 없음). 10개보다 적게 오면 멈춤. 못 읽으면 응답을 data/debug/ 에 저장
+- 아직 모르는 것: 응답 모양, 다음 페이지가 page 숫자로 넘어가는지 (주소 이름이 cursor 라서 응답의 다른 값이 필요할 수도 있음)
+
+다음에 맥에서 돌릴 것 (브라우저 필요 없음)
+- python -m beautyscope --db data/verify.db --no-browser reviews A000001004727 --max 40
+- 40개가 나오면 다시 한 번 돌려서 새 리뷰 0개인지 확인. 0개면 data/debug/ 에 저장된 파일을 붙여 준다
+

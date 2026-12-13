@@ -8,19 +8,25 @@
     "cooldown_hours": 12.0
   },
   "oliveyoung": {
-    "_설명": "리뷰는 discover 나 평소 크롬의 개발자 도구로 데이터 주소를 찾으면 _review_api 의 이름 앞 밑줄을 지우고 값을 채우세요. 검색은 기본값(NewMainSearchApi.do)이 들어 있어서 바꿀 때만 _search_api 를 씁니다. search_api 를 false 로 두면 검색 목록 주소를 쓰지 않아요.",
+    "_설명": "검색과 리뷰는 기본값(NewMainSearchApi.do, reviews/cursor)이 들어 있어서 바꿀 때만 _search_api / _review_api 의 밑줄을 지우고 씁니다. false 로 두면 그 주소를 쓰지 않아요.",
     "_review_api": {
-      "method": "GET",
-      "url": "https://www.oliveyoung.co.kr/찾은/주소",
-      "params": {
-        "goodsNo": "{goods_no}",
-        "pageIdx": "{page}",
-        "pageSize": "{size}",
-        "sort": "최신순에 해당하는 값"
+      "method": "POST",
+      "url": "https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor",
+      "headers": {
+        "Origin": "https://www.oliveyoung.co.kr"
       },
-      "first_page": 1,
-      "page_size": 20,
-      "max_pages": 50
+      "referer": "https://www.oliveyoung.co.kr/",
+      "body": {
+        "goodsNumber": "{goods_no}",
+        "page": "{page}",
+        "size": "{size}",
+        "sortType": "DATETIME_DESC",
+        "reviewType": "ALL"
+      },
+      "first_page": 0,
+      "page_size": 10,
+      "max_pages": 50,
+      "_메모": "기본값과 같은 예시예요. {goods_no}=상품번호, {page}=페이지 번호(0부터), {size}=한 번에 받을 개수. body 안에서 \"{page}\" 처럼 자리 하나뿐인 값은 숫자로 들어가요."
     },
     "_search_api": {
       "method": "POST",
