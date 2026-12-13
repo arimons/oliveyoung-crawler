@@ -186,6 +186,8 @@ def cmd_probe(args) -> int:
         if label != "chrome":
             # 비교용 평범한 접속은 막히는 게 보통이라 최종 결과에 넣지 않고 따로 보여 준다
             report["compare_plain"] = verdict
+            # 비교용 접속이 받은 차단 신호로 실제 수집(크롬 흉내)까지 쉬지 않도록, 여기서 걸린 쉬는 시간은 지운다
+            ad.store.clear_cooldown(ad.site)
             print(f"  (비교) 크롬 흉내 없는 평범한 접속: {verdict}. 실제 수집은 크롬 흉내 방식만 써서 최종 결과와는 별개예요.")
             continue
         if verdict != "ok" and verdict_all in ("ok", "suspect"):

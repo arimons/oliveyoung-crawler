@@ -489,6 +489,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rep["verdict"], "ok")
         self.assertEqual(rep["compare_plain"], "blocked")
         self.assertEqual(len(sess.calls), 5)
+        # 비교용 접속의 차단 때문에 실제 수집이 쉬는 상태가 되면 안 됨
+        from beautyscope.store import Store
+        self.assertIsNone(Store(f"{d}/t.db").cooldown("oliveyoung"))
 
     def test_probe_stops_on_challenge(self):
         from beautyscope import cli
