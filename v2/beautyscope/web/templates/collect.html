@@ -8,14 +8,14 @@
 <div class="cols">
   <div class="stack">
     <section class="panel">
-      <nav class="tabs" role="tablist" data-tabs>
+      <nav class="tabs collect-tabs" role="tablist" data-tabs>
         <a href="#by-url" class="on" data-tab="by-url">주소로 수집</a>
         <a href="#by-search" data-tab="by-search">검색해서 담기</a>
       </nav>
 
       <form id="by-url" class="tab-pane" method="post" action="{{ u('/collect') }}">
         <textarea name="targets" rows="4" class="url-box" aria-label="상품 주소나 상품번호, 한 줄에 하나" placeholder="상품 주소나 상품번호를 한 줄에 하나씩&#10;https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=…&#10;https://www.sephora.com/product/…"></textarea>
-        <div class="optbar">
+        <div class="opt-tray">
           <div class="opt">
             <span class="opt-label">받을 것</span>
             <label class="chip"><input type="checkbox" name="images" value="1" checked><span>상세 이미지 · 사진</span></label>
@@ -35,26 +35,35 @@
               {% for s in sites %}<option value="{{ s }}">{{ site_names.get(s, s) }}</option>{% endfor %}
             </select>
           </div>
-          <button class="btn btn-primary push" type="submit">수집 시작</button>
+        </div>
+        <div class="form-foot">
+          <button class="btn btn-primary" type="submit">수집 시작</button>
+          <p class="hint">작업 목록에 쌓이고 한 건씩 차례로 받아요. 창을 닫아도 계속 돌아요.</p>
         </div>
       </form>
 
       <form id="by-search" class="tab-pane" method="post" action="{{ u('/search') }}" hidden>
-        <div class="optbar">
+        <div class="search-bar">
           <select name="site" aria-label="사이트">
             {% for s in sites %}<option value="{{ s }}">{{ site_names.get(s, s) }}</option>{% endfor %}
           </select>
-          <input class="grow" type="search" name="keyword" placeholder="검색어 (예: 선크림)" aria-label="검색어">
-          <div class="opt"><label class="opt-label" for="limit">개수</label><input id="limit" type="number" name="limit" value="20" min="1" max="100" class="w-num"></div>
+          <input type="search" name="keyword" placeholder="검색어 (예: 선크림)" aria-label="검색어">
+          <div class="opt">
+            <label class="opt-label" for="limit">개수</label>
+            <input id="limit" type="number" name="limit" value="20" min="1" max="100" class="w-num">
+          </div>
           <button class="btn btn-primary" type="submit">검색</button>
           <button class="btn" type="submit" name="ranking" value="1" title="올리브영 랭킹">올리브영 랭킹</button>
         </div>
-        <p class="hint">찾은 상품은 이름·가격만 DB에 담겨요. 상세 이미지·전성분·리뷰는 DB 화면에서 상품을 골라 "다시 수집"으로 받아요.</p>
+        <p class="hint" style="margin:0">찾은 상품은 이름·가격만 DB에 담겨요. 상세 이미지·전성분·리뷰는 DB 화면에서 상품을 골라 "다시 수집"으로 받아요.</p>
       </form>
     </section>
 
     <section class="panel">
-      <div class="panel-head"><h2>최근 받은 상품</h2><a class="end small" href="{{ u('/products') }}">DB에서 모두 보기 →</a></div>
+      <div class="panel-head">
+        <h2>최근 받은 상품</h2>
+        <a class="end small" href="{{ u('/products') }}">DB에서 모두 보기 →</a>
+      </div>
       {% if recent %}
       <div class="cards">
         {% for it in recent %}
@@ -80,18 +89,27 @@
 
   <div class="stack">
     <section class="panel">
-      <div class="panel-head"><h2>작업</h2></div>
+      <div class="panel-head">
+        <h2>작업</h2>
+        {% if jobs %}<span class="faint small mono">{{ jobs|length }}건</span>{% endif %}
+      </div>
       <div data-jobs="net">{% set lane = 'net' %}{% include "_jobs.html" %}</div>
     </section>
+
     <section class="panel">
-      <div class="panel-head"><h2>사이트 상태</h2><span class="end faint small">오늘 요청 / 하루 한도</span></div>
+      <div class="panel-head">
+        <h2>사이트 상태</h2>
+        <span class="end faint small">오늘 요청 / 하루 한도</span>
+      </div>
       <ul class="sites">
         {% for r in site_rows %}
         <li class="site-row">
           <span class="name">{{ r.name }}</span>
           {% if r.cooldown_until %}
             <span class="badge warn" title="{{ r.cooldown_reason }}">{{ r.cooldown_until }}까지 쉬는 중</span>
-            <form class="inline" method="post" action="{{ u('/cooldown/' ~ r.site ~ '/clear') }}"><button class="link-btn" type="submit">풀기</button></form>
+            <form class="inline" method="post" action="{{ u('/cooldown/' ~ r.site ~ '/clear') }}">
+              <button class="btn btn-sm" type="submit">풀기</button>
+            </form>
           {% else %}
             <span class="meter" title="오늘 {{ r.today }}회{% if r.images_today %}, 이미지 {{ r.images_today }}회{% endif %}"><span style="width:{{ r.pct }}%"></span></span>
             <span class="mono small count">{{ r.today }}<span class="faint"> / {{ r.cap }}</span></span>

@@ -12,7 +12,7 @@
 <body data-base="{{ base }}">
 <header class="topbar">
   <div class="topbar-inner">
-    {% if embedded %}<a class="back-link" href="/">← 일정관리</a>{% endif %}
+    {% if embedded %}<a class="back-link" href="/">← 일정관리</a><span class="topbar-sep" aria-hidden="true"></span>{% endif %}
     <span class="brand">상품 수집기</span>
     <nav class="nav">
       <a href="{{ u('/collect') }}" class="{{ 'on' if nav == 'collect' }}">수집</a>

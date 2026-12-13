@@ -3,31 +3,36 @@
 {% block body %}
 {% set qs = ('q=' ~ (q|urlencode) ~ '&fsite=' ~ fsite ~ '&ing=' ~ (ing|urlencode)) %}
 <div class="split">
-  <section class="panel">
-    <form method="get" action="{{ u('/products') }}" style="display:grid;gap:8px;margin-bottom:12px">
-      <input type="search" name="q" value="{{ q }}" placeholder="이름 · 브랜드 · 상품번호">
-      <div class="row">
+  <section class="panel sidebar-panel">
+    <form method="get" action="{{ u('/products') }}" class="filter-form">
+      <div class="filter-row">
+        <input class="grow" type="search" name="q" value="{{ q }}" placeholder="이름 · 브랜드 · 상품번호">
+        <button class="btn" type="submit">찾기</button>
+      </div>
+      <div class="filter-row">
         <select name="fsite" aria-label="사이트">
           <option value="">모든 사이트</option>
           {% for s in sites %}<option value="{{ s }}" {{ 'selected' if fsite == s }}>{{ site_names.get(s, s) }}</option>{% endfor %}
         </select>
         <input class="grow" type="search" name="ing" value="{{ ing }}" placeholder="성분 (예: 나이아신아마이드)">
-        <button class="btn" type="submit">찾기</button>
       </div>
     </form>
-    <div class="faint small" style="margin-bottom:6px">{{ items|length }}개</div>
+    <div class="list-meta">
+      <span class="faint small mono">{{ items|length }}개</span>
+      {% if q or fsite or ing %}<a href="{{ u('/products') }}">필터 초기화</a>{% endif %}
+    </div>
     <div class="plist">
       {% for it in items %}
       <a class="pitem {{ 'on' if sel and sel.site == it.site and sel.pid == it.product_id }}" href="{{ u('/products/' ~ it.site ~ '/' ~ (it.product_id|urlencode)) }}?{{ qs }}">
         {% if it.image_url %}<img class="thumb" src="{{ it.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb"></span>{% endif %}
-        <span style="min-width:0">
-          <span class="t" style="display:block">{{ it.name or it.product_id }}</span>
+        <span class="pitem-body">
+          <span class="t">{{ it.name or it.product_id }}</span>
           <span class="m">
             <span class="badge site">{{ site_names.get(it.site, it.site) }}</span>
             {% if it.brand %}<span>{{ it.brand }}</span>{% endif %}
-            {% if it.has_ingredients %}<span>전성분</span>{% endif %}
-            {% if it.has_detail_images %}<span>상세</span>{% endif %}
-            {% if it.saved_reviews %}<span class="mono">리뷰 {{ it.saved_reviews }}</span>{% endif %}
+            {% if it.has_ingredients %}<span>· 전성분</span>{% endif %}
+            {% if it.has_detail_images %}<span>· 상세</span>{% endif %}
+            {% if it.saved_reviews %}<span class="mono">· 리뷰 {{ it.saved_reviews }}</span>{% endif %}
           </span>
         </span>
       </a>
@@ -37,7 +42,7 @@
     </div>
   </section>
 
-  <section class="panel">
+  <section class="panel detail-panel {{ 'is-empty' if not sel }}">
   {% if not sel %}
     <div class="empty">왼쪽에서 상품을 고르면 상세 이미지, 전성분, 리뷰를 볼 수 있어요.</div>
   {% else %}
@@ -45,38 +50,41 @@
     {% set base_url = u('/products/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) %}
     <div class="phead">
       {% if sel.thumb %}<img class="thumb" src="{{ u(sel.thumb) }}" alt="">{% elif p.image_url %}<img class="thumb" src="{{ p.image_url }}" alt="" referrerpolicy="no-referrer">{% else %}<span class="thumb"></span>{% endif %}
-      <div style="display:grid;gap:6px;min-width:0">
-        <div class="row"><span class="badge site">{{ site_names.get(sel.site, sel.site) }}</span><span class="faint small mono">{{ sel.pid }}</span></div>
-        <h2>{{ p.name or sel.pid }}</h2>
+      <div class="phead-body">
+        <div class="phead-meta">
+          <span class="badge site">{{ site_names.get(sel.site, sel.site) }}</span>
+          <span class="faint small mono">{{ sel.pid }}</span>
+          <span class="updated mono">갱신 {{ (p.updated_at or '')[:16] }}</span>
+        </div>
+        <h2 class="phead-title">{{ p.name or sel.pid }}</h2>
         <div class="facts">
           {% if p.brand %}<span>{{ p.brand }}</span>{% endif %}
-          {% if p.price is not none %}<span><b class="num">{{ price(p) }}</b></span>{% endif %}
+          {% if p.price is not none %}<span class="price-val num">{{ price(p) }}</span>{% endif %}
           {% if p.rating %}<span>평점 <b class="num">{{ p.rating }}</b></span>{% endif %}
           {% if p.review_count %}<span>사이트 리뷰 <b class="num">{{ p.review_count }}</b></span>{% endif %}
           <span>저장된 리뷰 <b class="num">{{ sel.stats.review_count }}</b></span>
-          <span class="faint">갱신 {{ (p.updated_at or '')[:16] }}</span>
         </div>
-        <div class="row no-print">
-          {% if p.url %}<a class="btn btn-sm" href="{{ p.url }}" target="_blank" rel="noopener noreferrer">사이트에서 열기 ↗</a>{% endif %}
+        <div class="row no-print" style="margin-top:4px">
+          <a class="btn btn-soft btn-sm" href="{{ u('/analysis') }}?sel={{ sel.site }}:{{ sel.pid|urlencode }}">AI 분석</a>
           <form class="inline" method="post" action="{{ base_url }}/collect">
             <input type="hidden" name="images" value="1"><input type="hidden" name="reviews" value="1">
             <button class="btn btn-sm" type="submit">다시 수집</button>
           </form>
-          <a class="btn btn-sm" href="{{ u('/analysis') }}?sel={{ sel.site }}:{{ sel.pid|urlencode }}">AI 분석</a>
+          {% if p.url %}<a class="btn btn-sm" href="{{ p.url }}" target="_blank" rel="noopener noreferrer">사이트에서 열기 ↗</a>{% endif %}
           <a class="btn btn-sm" href="{{ base_url }}/export.zip">내려받기 (zip)</a>
         </div>
       </div>
     </div>
 
-    <nav class="tabs" style="margin:16px 0 12px">
-      {% for key, label in [('images', '상세 이미지'), ('gallery', '사진 · 영상'), ('ingredients', '전성분 ' ~ (sel.ingredients|length)), ('notice', '정보 고시'), ('reviews', '리뷰')] %}
+    <nav class="tabs">
+      {% for key, label in [('images', '상세 이미지'), ('gallery', '사진 · 영상'), ('ingredients', '전성분 ' ~ (sel.ingredients|length)), ('notice', '정보 고시'), ('reviews', '리뷰 ' ~ sel.stats.review_count)] %}
       <a href="{{ base_url }}?tab={{ key }}&{{ qs }}" class="{{ 'on' if sel.tab == key }}">{{ label }}</a>
       {% endfor %}
     </nav>
 
     {% if sel.tab == 'images' %}
       {% if sel.merged %}
-        <p class="hint" style="margin-bottom:8px">잘린 조각 {{ sel.pieces|length }}장을 순서대로 이어 붙인 {{ sel.merged|length }}장이에요.</p>
+        <p class="hint" style="margin:0 0 10px">잘린 조각 {{ sel.pieces|length }}장을 순서대로 이어 붙인 {{ sel.merged|length }}장이에요.</p>
         <div class="longimg">{% for f in sel.merged %}<img src="{{ u('/files/' ~ sel.site ~ '/' ~ sel.pid ~ '/' ~ f) }}" alt="상세 이미지 {{ loop.index }}" loading="lazy">{% endfor %}</div>
       {% elif sel.pieces %}
         <div class="longimg">{% for f in sel.pieces %}<img src="{{ u('/files/' ~ sel.site ~ '/' ~ sel.pid ~ '/' ~ f) }}" alt="" loading="lazy">{% endfor %}</div>
@@ -88,29 +96,29 @@
         <div class="gallery">{% for f in sel.gallery %}<a href="{{ u('/files/' ~ sel.site ~ '/' ~ sel.pid ~ '/' ~ f) }}" target="_blank"><img src="{{ u('/files/' ~ sel.site ~ '/' ~ sel.pid ~ '/' ~ f) }}" alt="" loading="lazy"></a>{% endfor %}</div>
       {% else %}<div class="empty">받아 둔 상품 사진이 없어요.</div>{% endif %}
       {% if sel.videos %}
-        <h3 style="margin:16px 0 6px">영상 주소</h3>
+        <h3 style="margin:18px 0 6px">영상 주소</h3>
         <ul class="small">{% for v in sel.videos %}<li><a href="{{ v }}" target="_blank" rel="noopener noreferrer">{{ v }}</a></li>{% endfor %}</ul>
       {% endif %}
     {% elif sel.tab == 'ingredients' %}
       {% if sel.ingredients %}
       <table class="tbl">
-        <thead><tr><th>#</th><th>성분</th><th>구분</th></tr></thead>
+        <thead><tr><th style="width:48px;text-align:right">#</th><th>성분</th><th style="width:160px">구분</th></tr></thead>
         <tbody>{% for r in sel.ingredients %}<tr><td class="n">{{ r.order }}</td><td>{{ r.ingredient }}</td><td class="faint small">{{ r.section }}</td></tr>{% endfor %}</tbody>
       </table>
       {% else %}<div class="empty">전성분이 아직 없어요.</div>{% endif %}
     {% elif sel.tab == 'notice' %}
       {% for t in sel.notice %}
-        {% if t.title %}<h3 style="margin:12px 0 6px">{{ t.title }}</h3>{% endif %}
-        <table class="tbl"><tbody>{% for k, v in (t.get('items') or {}).items() %}<tr><th style="width:180px">{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</tbody></table>
+        {% if t.title %}<h3 style="margin:14px 0 8px">{{ t.title }}</h3>{% endif %}
+        <table class="tbl"><tbody>{% for k, v in (t.get('items') or {}).items() %}<tr><th style="width:200px">{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</tbody></table>
       {% else %}<div class="empty">상품정보 고시가 없어요.</div>{% endfor %}
     {% elif sel.tab == 'reviews' %}
       {% set st = sel.stats %}
       {% if st.review_count %}
-      <div class="cols" style="grid-template-columns:minmax(0,1fr) 260px;margin-bottom:12px">
-        <div class="facts">
-          <span>평균 <b class="num">{{ st.avg_rating }}</b></span>
-          <span>리뷰 <b class="num">{{ st.review_count }}</b>개</span>
-          <span class="faint mono">{{ st.oldest }} - {{ st.latest }}</span>
+      <div class="review-summary">
+        <div class="review-kpi">
+          <div class="review-score num">{{ st.avg_rating }}</div>
+          <div class="review-score-sub">저장된 리뷰 <b class="num">{{ st.review_count }}</b>개</div>
+          <div class="faint small mono">{{ st.oldest }} - {{ st.latest }}</div>
         </div>
         <div class="bars">
           {% for star in [5, 4, 3, 2, 1] %}{% set n = st.rating_dist.get(star, 0) %}
@@ -119,14 +127,17 @@
         </div>
       </div>
       <table class="tbl">
-        <thead><tr><th style="width:90px">날짜</th><th style="width:44px">평점</th><th>내용</th></tr></thead>
+        <thead><tr><th style="width:96px">날짜</th><th style="width:52px">평점</th><th>내용</th></tr></thead>
         <tbody>{% for r in sel.reviews %}
-          <tr><td class="mono small">{{ r.date }}</td><td class="mono">{{ r.rating if r.rating is not none else '-' }}</td>
-          <td>{{ r.text }}{% if r.skin_info or r.option %}<div class="faint small">{{ r.skin_info }}{% if r.skin_info and r.option %} · {% endif %}{{ r.option }}</div>{% endif %}</td></tr>
+          <tr>
+            <td class="mono small muted">{{ r.date }}</td>
+            <td class="mono">{{ r.rating if r.rating is not none else '-' }}</td>
+            <td>{{ r.text }}{% if r.skin_info or r.option %}<div class="faint small" style="margin-top:3px">{{ r.skin_info }}{% if r.skin_info and r.option %} · {% endif %}{{ r.option }}</div>{% endif %}</td>
+          </tr>
         {% endfor %}</tbody>
       </table>
       {% if sel.pages > 1 %}
-      <div class="row" style="margin-top:12px;justify-content:center">
+      <div class="row" style="margin-top:14px;justify-content:center">
         {% if sel.page > 1 %}<a class="btn btn-sm" href="{{ base_url }}?tab=reviews&page={{ sel.page - 1 }}&{{ qs }}">이전</a>{% endif %}
         <span class="faint small mono">{{ sel.page }} / {{ sel.pages }}</span>
         {% if sel.page < sel.pages %}<a class="btn btn-sm" href="{{ base_url }}?tab=reviews&page={{ sel.page + 1 }}&{{ qs }}">다음</a>{% endif %}

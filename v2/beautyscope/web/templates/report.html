@@ -1,13 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · 보고서{% endblock %}
 {% block body %}
-<div class="row no-print">
-  <a class="btn btn-sm" href="{{ u('/analysis') }}?sel={{ site }}:{{ pid|urlencode }}">← AI 분석으로</a>
-  <a class="btn btn-sm" href="{{ u('/report/' ~ site ~ '/' ~ (pid|urlencode) ~ '/download') }}">.md 내려받기</a>
-  <button class="btn btn-sm" type="button" onclick="window.print()">인쇄 · PDF로 저장</button>
+<div class="report-wrap">
+  <div class="report-bar no-print">
+    <a class="btn btn-sm" href="{{ u('/analysis') }}?sel={{ site }}:{{ pid|urlencode }}">← AI 분석으로</a>
+    <div class="end">
+      <a class="btn btn-sm" href="{{ u('/report/' ~ site ~ '/' ~ (pid|urlencode) ~ '/download') }}">.md 내려받기</a>
+      <button class="btn btn-primary btn-sm" type="button" onclick="window.print()">인쇄 · PDF로 저장</button>
+    </div>
+  </div>
+  <section class="panel report-sheet">
+    <h1>{{ title }}</h1>
+    <div class="prose">{{ body|safe }}</div>
+  </section>
 </div>
-<section class="panel" style="max-width:880px;width:100%;justify-self:center">
-  <h1 style="margin-bottom:12px">{{ title }}</h1>
-  <div class="prose">{{ body|safe }}</div>
-</section>
 {% endblock %}

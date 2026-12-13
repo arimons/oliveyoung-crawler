@@ -26,6 +26,12 @@ def _no_tilde(text: str) -> str:
     return re.sub(r"(?<=\d)\s*~\s*(?=\d)", "-", text or "").replace("~", "-")
 
 
+def _demote_headings(text: str) -> str:
+    """보고서 ## 절 안에 들어가는 AI 분석 글의 제목(#)을 한 단계 내려 계층을 맞춘다."""
+    return re.sub(r"^(#{1,4})(\s+)", lambda m: "#" * min(len(m.group(1)) + 1, 5) + m.group(2),
+                  text or "", flags=re.MULTILINE)
+
+
 def build_markdown(product: dict, stats: dict, image_analysis: dict | None, review_analysis: dict | None) -> str:
     p = product
     name = " ".join(x for x in (p.get("brand"), p.get("name")) if x) or p.get("product_id", "")
@@ -42,7 +48,7 @@ def build_markdown(product: dict, stats: dict, image_analysis: dict | None, revi
         m = image_analysis.get("meta") or {}
         src = "상세 이미지" if m.get("source") == "detail" else "상품 사진"
         out += [f"_{image_analysis['created_at']} · {image_analysis.get('model') or ''} · {src} 조각 {m.get('chunks', '?')}장_", "",
-                _no_tilde(image_analysis["result"]), ""]
+                _demote_headings(_no_tilde(image_analysis["result"])), ""]
     else:
         out += ["아직 분석하지 않았어요.", ""]
 
@@ -57,7 +63,7 @@ def build_markdown(product: dict, stats: dict, image_analysis: dict | None, revi
     if review_analysis:
         m = review_analysis.get("meta") or {}
         out += [f"_{review_analysis['created_at']} · {review_analysis.get('model') or ''} · 리뷰 {m.get('reviews_used', '?')}개 읽음_", "",
-                _no_tilde(review_analysis["result"]), ""]
+                _demote_headings(_no_tilde(review_analysis["result"])), ""]
     else:
         out += ["아직 분석하지 않았어요.", ""]
 
@@ -102,7 +108,7 @@ def _inline(text: str) -> str:
     return _LINK.sub(r'<a href="\1" target="_blank" rel="noopener noreferrer">\1</a>', t)
 
 
-def md_to_html(md: str) -> str:
+def md_to_html(md: str, shift: int = 1) -> str:
     out: list[str] = []
     stack: list[str] = []          # 열린 목록 태그
 
@@ -126,7 +132,7 @@ def md_to_html(md: str) -> str:
         h = re.match(r"^(#{1,4})\s+(.*)$", s)
         if h:
             flush_para(); close_lists()
-            lvl = min(len(h.group(1)) + 1, 5)      # 화면 제목(h1) 아래로 한 단계 내린다
+            lvl = max(2, min(len(h.group(1)) + shift, 5))
             out.append(f"<h{lvl}>{_inline(h.group(2))}</h{lvl}>")
             continue
         if re.match(r"^(-{3,}|\*{3,})$", s):

@@ -328,8 +328,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         _check_site(site); _check_pid(pid)
         md = report_md(site, pid)
         lines = md.splitlines()
-        return render(request, "report.html", "analysis", body=report.md_to_html("\n".join(lines[1:])), site=site,
-                      pid=pid, title=lines[0].lstrip("# ") if lines else pid)
+        return render(request, "report.html", "analysis", body=report.md_to_html("\n".join(lines[1:]), shift=0),
+                      site=site, pid=pid, title=lines[0].lstrip("# ") if lines else pid)
 
     @app.get("/report/{site}/{pid}/download")
     def report_download(site: str, pid: str):
