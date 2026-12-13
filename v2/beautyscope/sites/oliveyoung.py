@@ -416,6 +416,11 @@ class OliveYoung(SiteAdapter):
             if depth > 15:
                 return
             if isinstance(o, dict):
+                if "GOODS_NO" in o and "GOODS_NM" in o:
+                    p = self._product_from_search_row(o, category)
+                    if p and p.product_id not in found:
+                        found[p.product_id] = p
+                    return
                 gid = str(o.get("goodsNo") or o.get("goodsNumber") or "")
                 name = _first(o, NAME_KEYS)
                 if BARE_ID_RE.match(gid) and name and gid not in found:
@@ -435,6 +440,45 @@ class OliveYoung(SiteAdapter):
 
         walk(obj)
         return list(found.values())
+
+    IMAGE_BASE = "https://image.oliveyoung.co.kr/cfimages/cf-goods/uploads/images/thumbnails/"
+
+    def _product_from_search_row(self, o: dict, category: str = "") -> Optional[Product]:
+        """검색 목록 주소(NewMainSearchApi.do)의 상품 한 줄. 2026-12-13 실제 응답으로 확인한 이름들:
+        GOODS_NO 상품번호, GOODS_NM 상품명, ONL_BRND_NM 브랜드, SALE_PRC 판매가,
+        SUP_PRC 정가(상세 화면의 취소선 가격과 같음: 달바 퍼플 톤업 51,000), NORM_PRC 따로 보관,
+        GOODS_EVAL_SCR_VAL 10점 만점 평점(9.6 → 5점 만점 4.8), PRMUM_GDAS_TOT_CNT 리뷰 수,
+        IMG_PATH_NM 썸네일 경로, STD_*_CAT_NM 표준 카테고리."""
+        gid = str(o.get("GOODS_NO") or "")
+        if not BARE_ID_RE.match(gid) or not o.get("GOODS_NM"):
+            return None
+        price = _int(o.get("SALE_PRC"))
+        org = _int(o.get("SUP_PRC")) or _int(o.get("NORM_PRC"))
+        score = o.get("GOODS_EVAL_SCR_VAL")
+        try:
+            rating = round(float(score) / 2, 2) if score not in (None, "") else None
+        except (TypeError, ValueError):
+            rating = None
+        reviews = _int(o.get("PRMUM_GDAS_TOT_CNT"))
+        one_line = _int(o.get("ONE_LINE_GDAS_TOT_CNT"))
+        img = str(o.get("IMG_PATH_NM") or "")
+        std_cat = " > ".join(str(o[k]) for k in ("STD_LRG_CAT_NM", "STD_MID_CAT_NM", "STD_SML_CAT_NM") if o.get(k))
+        extra = {k: v for k, v in {
+            "norm_price": _int(o.get("NORM_PRC")), "min_sale_price": _int(o.get("MIN_SALE_PRC")),
+            "eval_score_10": score, "one_line_review_count": one_line,
+            "standard_category": std_cat, "display_category": o.get("DISP_CAT_NM"),
+            "barcode": o.get("MAST_LGC_GOODS_NO"), "brand_en": o.get("ONL_BRND_NM_EN"),
+            "brand_code": o.get("ONL_BRND_CD"), "best": o.get("BEST_GOODS_YN") == "Y",
+            "sold_out": o.get("GOODS_SOUT_INFO") not in (None, "", "N"),
+        }.items() if v not in (None, "")}
+        return Product(
+            site=self.site, product_id=gid, url=self.product_url(gid), name=str(o["GOODS_NM"]).strip(),
+            brand=str(o.get("ONL_BRND_NM") or ""), price=price,
+            list_price=org if org and org != price else None, currency="KRW",
+            rating=rating, review_count=reviews,
+            image_url=(self.IMAGE_BASE + img) if img and not img.startswith("http") else img,
+            category=category or std_cat, extra=extra,
+        )
 
     # ── 상품 상세 ──────────────────────────────────────
     def product(self, product_id: str) -> Product:

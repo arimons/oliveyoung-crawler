@@ -83,3 +83,14 @@
 - python -m beautyscope --db data/verify.db --no-browser search 선크림 --limit 5
 - 상품이 나오면 결과를, 0개면 data/debug/ 에 저장된 파일을 붙여 준다
 
+2026-12-13 09:09 맥에서 --no-browser search 선크림 (요청 1번, 확인 화면 없음)
+- 응답은 JSON. 상품은 Data[] 중 CollName=OLIVE_GOODS 의 Result[] 에 24개, 전체 594개
+- 이름이 대문자(GOODS_NO, GOODS_NM, SALE_PRC ...)라 읽지 못해 0개 → 응답이 data/debug/ 에 저장돼서 그 파일로 고침
+- 고친 것: 상품번호, 상품명, 브랜드, 판매가(SALE_PRC), 정가(SUP_PRC, 상세 화면의 51,000 과 같음), 평점(10점 만점 값을 5점 만점으로), 리뷰 수(PRMUM_GDAS_TOT_CNT), 썸네일, 표준 카테고리
+- 받은 파일로 확인: 24개 모두 읽힘, 달바 퍼플 톤업 33,900 / 51,000 / 4.9 / 리뷰 16,119
+- 아직 확인 안 한 것: 다음 페이지(startCount 가 건너뛸 개수인지), 평점을 반으로 나누는 게 화면 별점과 같은지
+
+다음에 맥에서 돌릴 것
+- python -m beautyscope --db data/verify.db --no-browser search 선크림 --limit 5 (이번엔 5개가 나와야 함)
+- 리뷰: 상품 페이지 리뷰 탭에서 개발자 도구로 리뷰 목록 요청을 Copy as cURL (쿠키 지우고)
+

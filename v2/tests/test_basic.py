@@ -270,6 +270,21 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual(kw["headers"]["X-Requested-With"], "XMLHttpRequest")
         self.assertEqual(len(sess.calls), 1)   # 24개보다 적게 왔으면 다음 페이지를 묻지 않음
 
+    def test_real_search_api_response_shape(self):
+        # 2026-12-13 맥에서 받은 NewMainSearchApi.do 실제 응답 (상품 3개로 줄임): Data[].Result[] 안에 대문자 이름
+        st = tmp_store()
+        body = (Path(__file__).parent / "oy_search_api_sample.json").read_text(encoding="utf-8")
+        sess = FakeSession([FakeResp(200, body)])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        items = oy.search("선크림", limit=5)
+        self.assertEqual([i.product_id for i in items], ["A000000202359", "A000001005206", "A000001004727"])
+        dalba = items[2]
+        self.assertEqual((dalba.brand, dalba.price, dalba.list_price), ("달바", 33900, 51000))   # 상세 화면과 같은 값
+        self.assertEqual((dalba.rating, dalba.review_count), (4.9, 16119))                      # 10점 만점 9.8 → 4.9
+        self.assertTrue(dalba.image_url.endswith("/thumbnails/10/0000/0100/A00000100472712ko.png?l=ko"))
+        self.assertEqual(dalba.extra["standard_category"], "기초화장품 > 선케어 > 선블록")
+        self.assertTrue(dalba.name.startswith("[26년 어워즈"))
+
     def test_search_api_unreadable_response_is_saved(self):
         st = tmp_store()
         sess = FakeSession([FakeResp(200, '{"result": "모르는 모양"}')])
