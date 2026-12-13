@@ -332,6 +332,12 @@ class OliveYoungParseTests(unittest.TestCase):
         oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
         self.assertEqual(len(oy.reviews("A000001004727", max_reviews=15)), 15)
         self.assertIn("최대 15개", oy.last_review_stop)
+        # 비로그인 한도(loginRequired: true)가 내려오면 그 이유를 남긴다
+        login_req = json.dumps({"status": "SUCCESS", "code": 200, "data": {"goodsReviewList": [], "hasNext": False, "loginRequired": True}})
+        sess = FakeSession([FakeResp(200, page(range(900, 890, -1))), FakeResp(200, login_req)])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=300)), 10)
+        self.assertIn("비로그인 한도", oy.last_review_stop)
 
     def test_rerun_stops_at_saved_reviews(self):
         # 다시 돌리면 이미 저장된 리뷰에 닿는 순간 멈춘다. 그 위에 새로 달린 것만 가져온다

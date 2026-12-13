@@ -921,7 +921,11 @@ class OliveYoung(SiteAdapter):
             got = extract_reviews(self.site, gid, payload)
             batch = [rv for rv in got if rv.review_id not in seen]
             if not batch:
-                if not seen:
+                data = payload.get("data") if isinstance(payload, dict) else None
+                if isinstance(data, dict) and data.get("loginRequired"):
+                    log.info("올리브영 비로그인 리뷰 한도(%d개)에 닿아 멈춰요.", len(seen))
+                    self.last_review_stop = f"비로그인 한도({len(seen)}개)에 닿음 · 100개 초과는 올리브영 로그인 필요"
+                elif not seen:
                     self._save_list_response(r.text, "review_api")
                     self.last_review_stop = "리뷰를 하나도 읽지 못함"
                 elif got:

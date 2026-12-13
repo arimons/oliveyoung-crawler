@@ -76,7 +76,7 @@ def collect_images(ad, cfg: dict, db: str | Path, target: str, max_height: int =
                           do_merge=do_merge, referer=ad.base_url + "/")
 
 
-def collect_reviews(ad, target: str, since: str | None = None, max_reviews: int = 300) -> tuple[int, int, int]:
+def collect_reviews(ad, target: str, since: str | None = None, max_reviews: int = 100) -> tuple[int, int, int]:
     """(가져온 수, 새로 저장한 수, 전에 모아 둔 수). since 를 주지 않으면 저장된 리뷰에 닿을 때 멈춘다."""
     gid = ad.parse_id(target)
     known = None

@@ -157,7 +157,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     @app.post("/collect")
     def collect_submit(request: Request, targets: str = Form(""), site: str = Form("oliveyoung"),
-                       images: str = Form(""), reviews: str = Form(""), review_max: int = Form(300),
+                       images: str = Form(""), reviews: str = Form(""), review_max: int = Form(100),
                        since: str = Form("")):
         _check_site(site)
         params = {"images": bool(images), "reviews": bool(reviews), "review_max": max(1, min(review_max, 5000)),
@@ -243,7 +243,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     @app.post("/products/{site}/{pid}/collect")
     def product_recollect(request: Request, site: str, pid: str, images: str = Form(""), reviews: str = Form(""),
-                          review_max: int = Form(300)):
+                          review_max: int = Form(100)):
         _check_site(site); _check_pid(pid)
         queue.add("collect", site, pid, {"images": bool(images), "reviews": bool(reviews),
                                          "review_max": max(1, min(review_max, 5000))}, who(request))
