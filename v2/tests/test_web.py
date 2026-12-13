@@ -170,7 +170,16 @@ class WebPages(unittest.TestCase):
         self.assertEqual(q.setting("prompt_image"), "내 지시문")
         self.assertEqual(q.recent(1)[0]["params"], {"kind": "image", "prompt": "내 지시문"})
         self.c.post("/analysis/prompt/reset", data={"kind": "image"})
-        self.assertEqual(q.setting("prompt_image"), ai.DEFAULT_IMAGE_PROMPT)
+        self.assertEqual(q.setting("prompt_image"), "")   # 저장본이 지워져 기본 지시문을 쓴다
+        self.assertEqual(self.c.get("/analysis?sel=oliveyoung:A0001").status_code, 200)
+
+    def test_unchanged_default_prompt_is_not_frozen(self):
+        # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 저장하지 않는다
+        crlf = ai.DEFAULT_REVIEW_PROMPT.replace("\n", "\r\n")
+        self.c.post("/analysis/oliveyoung/A0001", data={"kind": "review", "prompt_review": crlf})
+        q = JobQueue(self.db)
+        self.assertEqual(q.setting("prompt_review"), "")
+        self.assertEqual(q.recent(1)[0]["params"]["prompt"], ai.DEFAULT_REVIEW_PROMPT)
 
     def test_files_are_confined(self):
         self.assertEqual(self.c.get("/files/oliveyoung/A0001/A0001_part1.jpg").status_code, 200)

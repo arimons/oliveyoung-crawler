@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래 리뷰에서 제형 개발에 참고할 '사용 체감'만 골라 정리하세요.
+결과의 첫 절은 신제품 커미티 슬라이드 우측 칸에 그대로 붙입니다.
 
 [버릴 것]
 배송, 포장·파손, 가격·할인·행사, 선물·쇼핑 경험, 재구매 의사만 있는 글, 체험단·광고 문구,
@@ -32,13 +33,17 @@ DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래
 
 [모을 것]
 발림성·퍼짐, 텍스처·점도, 흡수 속도, 마무리감(촉촉·보송·매트·윤광), 끈적임·유분감,
-보습 지속·속건조, 밀림·뭉침·때처럼 밀림, 백탁·회끼·톤업 정도, 메이크업 궁합(베이스 전후, 화장 지속),
+보습 지속·속건조, 밀림·뭉침, 백탁·톤업 정도, 메이크업 궁합(베이스 전후, 화장 지속),
 자극(따가움·눈시림·트러블), 효능 체감(진정·결·톤·탄력을 실제로 느꼈는지, 언제부터), 향,
-계절·피부타입에 따른 차이. 괄호 안 피부 정보가 있으면 함께 봅니다.
+계절·피부타입에 따른 차이. 괄호 안 피부 정보·도움 수가 있으면 함께 봅니다.
 
 [출력 형식]
-## 한 줄 요약
-이 제품의 제형 체감을 두 문장 이내로.
+## 슬라이드 요약 (우측 칸)
+● 리뷰 체감 한 줄 요약 (분석에 쓴 리뷰 수 포함)
+● 긍정 체감 상위 2-3개를 한 줄씩, 언급 수와 함께
+● 부정 체감 1-2개를 한 줄씩. 소수여도 제형 문제(밀림, 백탁, 자극 등)면 '소수'로 표시
+● 제형 개발 시사점 한 줄
+각 줄은 40자 안팎으로 짧게 씁니다.
 
 ## 긍정 체감
 ### 항목 이름 (언급 약 N건)
@@ -46,13 +51,13 @@ DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래
 • "리뷰 원문 짧은 인용" (피부 정보가 있으면 함께)
 
 ## 부정 체감
-긍정과 같은 형식. 소수 의견이어도 제형 문제(밀림, 백탁, 자극 등)면 남기고 '소수'라고 표시하세요.
+긍정과 같은 형식. 소수 의견이어도 제형 문제면 남기고 '소수'라고 표시하세요.
 
 ## 피부타입·조건별 차이
 리뷰에 근거가 있을 때만 씁니다. 없으면 이 절을 빼세요.
 
 ## 제형 개발 시사점
-위 체감에서 끌어낸 3-5개. 각 항목에 근거가 된 체감 항목을 괄호로 붙이세요.
+3-5개. 각 항목에 근거가 된 체감 항목을 괄호로 붙이세요.
 
 맨 끝에 "분석에 쓴 리뷰 약 N개 / 노이즈로 뺀 리뷰 약 N개"를 한 줄로 적으세요.
 
@@ -62,47 +67,48 @@ DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래
 - 인용은 원문을 고치지 말고 짧게 자릅니다.
 - 표는 쓰지 말고, 요청한 내용 밖의 제안이나 질문은 하지 마세요."""
 
-DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상세 페이지 이미지(와 주어진 경우 전성분)를 읽고,
-이 제품이 무엇을 주장하고 그 근거가 무엇인지를 연구원 관점에서 정리하세요.
+DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상세 페이지 이미지와 전성분을 읽고,
+신제품 커미티 슬라이드 한 장(제품 하나)의 칸을 채울 글을 쓰세요. 1-5절은 슬라이드 칸에 그대로 붙이므로 정해진 줄 수를 지키고,
+6절은 슬라이드 밖 부록입니다. 여러 제품을 묶어 파는 상품이면 3-4절을 제품마다 나눠 쓰세요.
 
-## 1. 핵심 컨셉
-• 메인 카피·슬로건(보이는 그대로)
-• 겨냥하는 피부 고민과 사용 장면
+## 1. 슬라이드 제목
+[출시 YY.MM] 제품명 (판매가 / 용량) 한 줄. 상품 정보에 있는 값만 쓰고, 출시 시점을 모르면 [출시 ?]로 둡니다.
 
-## 2. 임상·효능 수치
-효능 근거를 빠짐없이 한 줄씩 적으세요. 각 줄에 보이는 만큼 다음을 함께 씁니다.
-• 수치(%, 배, 개선율 등)와 항목 — 원문 그대로
-• 측정 시점(사용 직후, 1회 사용 후, N주 후 등)
-• 시험 방식: 기기 측정 / 전문가 평가 / 자가 설문(만족도) 중 무엇인지
-• 대상 수, 시험 기관, 시험 기간, 각주 조건
-• 기능성 심사·보고(미백·주름·자외선 차단 SPF/PA 등), 피부 자극·민감 테스트, 비건 등 인증
-설문 만족도는 기기 측정과 구분해 '(설문)'으로 표시하세요.
+## 2. 핵심 이미지 (상단 띠, 2줄)
+첫 줄: "브랜드의 핵심 이미지: …" — 이 제품이 기대는 브랜드 정체성 한 줄
+둘째 줄: 그 정체성이 이 제품에서 어떻게 드러나는지 한 줄
+낯선 브랜드나 신규 브랜드면 둘째 줄 대신 브랜드 설명(출신 국가, 주력 카테고리, 포지션)을 쓰고,
+페이지에 없는 일반 정보로 쓴 부분은 끝에 "(확인 필요)"를 붙입니다.
 
-## 3. RTB (주장 → 근거)
-제품의 주요 효능 주장마다 그것을 믿을 근거를 짝지어 적으세요.
-• 주장 → 근거(성분·함량, 기술·특허, 임상 수치 중 무엇인지)
-• 페이지에 근거가 보이지 않는 주장은 "근거 표시 없음"이라고 적으세요.
+## 3. 인사이트 (한 줄)
+"인사이트 : …" 한 문장. 이 제품이 무엇을 어떤 방식으로 소구하는지와 연구원이 눈여겨볼 점을 60자 안팎으로.
 
-## 4. 제형과 기술
-• 제형 타입(크림, 젤크림, 에멀전, 에센스, 오일, 밤, 스틱, 쿠션 등)과 텍스처·마무리 묘사
-• 특허·독자 공법, 전달 기술(캡슐, 리포좀, 발효 등)
-• 선케어라면 무기·유기·혼합 자차 여부(페이지나 전성분으로 확인되는 것만)
+## 4. 제형 성분 분석 (좌측 칸)
+**제품명**
+메인 카피를 한 줄로(페이지 원문)
+● 제형 타입 추정: 전성분 상위 성분으로 본 골격(O/W·W/O 에멀전, 실리콘 고분산, 수계 젤, 오일·밤 등)과 근거 성분 2-3개. 추정이면 "추정"이라고 씁니다
+● 핵심 성분: 강조 성분의 표기 함량(%, ppm)과 전성분상 순서, 그리고 보통 1% 아래로 보는 경계(방부제·향료·점증제 위치) 앞인지 뒤인지
+● 주장과 전성분이 어긋나는 곳: 강조 성분이 미량이거나 이름이 다르거나 단위가 다른 경우. 없으면 이 줄을 뺍니다
+● 처방 특이점: 클린·프리 처방(향료·알코올·실리콘 등 무첨가), 자극 성분 배제, 눈에 띄는 유화·점증·방부 체계
+4-6줄, 줄마다 50자 안팎. 전성분 원문은 옮겨 적지 마세요(따로 붙입니다).
 
-## 5. 핵심 소재
-• 강조 성분과 함량 표기(%, ppm 등), 특허·독자 원료, 원산지
-• 전성분이 주어졌다면: 강조 성분이 전성분 몇 번째쯤에 있는지, 전성분에서 눈에 띄는 점
-  (베이스 구성, 자외선 차단 성분, 주요 유화·점증 계열, 향료·알레르기 유발 표시 성분 등)
+## 5. 기술 소통 특징 (우측 칸, 효능·소재)
+● 대표 효능 주장 → 근거(성분·함량, 기술·공법, 임상) 짝 2-4줄
+● 대표 임상 수치 2-3개: 수치, 측정 시점, 대상 수
+● 소구 방식: B&A 이미지, 사용법 영상·GIF, 성분 시각화, 인증·테스트 표기(피부과 테스트, 저자극, 비건, Free of …)
+● 브랜드 공통으로 쓰는 클레임이 보이면 따로 한 줄
+6-9줄, 줄마다 50자 안팎.
 
-## 6. 연구원 메모
-• 주장과 전성분·근거 사이에서 확인해 볼 점(예: 강조 성분이 전성분 뒤쪽에 있음, 수치의 시험 조건이 약함)
-• 벤치마크로 참고할 만한 점
-2-4줄로 짧게.
+## 6. 부록: 임상·효능 수치 전체
+보이는 효능 근거를 빠짐없이 한 줄씩. 각 줄에 보이는 만큼 함께 씁니다.
+• 수치와 항목(원문 그대로), 측정 시점, 시험 방식(기기 측정 / 전문가 평가 / 자가 설문), 대상 수, 시험 기관, 시험 기간, 각주 조건
+• 기능성 심사·보고(미백·주름·SPF/PA)
+설문 만족도는 '(설문)'으로 표시합니다.
 
 [규칙]
-- 이미지와 전성분에 보이는 것만 씁니다. 수치·성분명은 원문 그대로 옮기고, 추측하지 마세요.
-- 가격, 용량, 할인, 세트 구성 같은 판매 정보는 빼세요.
-- 각 항목은 글머리 기호(•)로 쓰고 표는 쓰지 마세요.
-- 해당 내용이 없는 절은 "정보 없음"이라고만 쓰세요."""
+- 이미지, 전성분, 상품 정보에 보이는 것만 씁니다(2절의 "(확인 필요)" 표시 부분만 예외). 수치·성분명은 원문 그대로 옮기세요.
+- 할인, 세트 구성 같은 판매 정보는 1절 밖에서는 빼세요.
+- 표는 쓰지 마세요. 해당 내용이 없는 절은 "정보 없음"이라고만 쓰세요."""
 
 # 이미지 묶음이 여러 개일 때 묶음마다 먼저 하는 일. 마지막 정리는 사용자의 프롬프트로 한다.
 NOTE_PROMPT = """다음 이미지들은 한 화장품의 상품 상세 페이지를 위에서 아래로 자른 것 중 {part}번째 묶음({total}개 중)입니다.
@@ -113,6 +119,7 @@ NOTE_PROMPT = """다음 이미지들은 한 화장품의 상품 상세 페이지
 - 효능 주장과 그 근거로 내세운 성분·기술
 - 제형·텍스처·공법 설명
 - 성분·원료 이름과 함량 표기, 그 설명
+- 브랜드 소개 문구, 소구 방식(사용 전후 비교 사진, 사용법 안내, 인증·테스트 배지, Free of 표기)
 가격, 용량, 할인, 세트 구성 같은 판매 정보는 빼세요. 해당 내용이 없으면 '없음'이라고만 쓰세요. 해석하거나 덧붙이지 마세요."""
 
 
@@ -130,6 +137,7 @@ class AIConfig:
     max_chunks: int = 200            # 상품 하나에서 보낼 최대 조각 수 (안전장치)
     review_chars: int = 45000        # 리뷰 분석에 넣을 최대 글자 수
     max_tokens: int = 4000
+    report_max_tokens: int = 16000   # 상세 이미지 분석의 마지막 정리. 묶음 상품은 제품마다 칸을 채워 길다
     api: str = "openai"              # "openai"(OpenAI 호환) 또는 "internal"(사내 AI Studio)
     reasoning_effort: str = "low"    # internal gpt 계열에 보내는 reasoning.effort
     thinking_budget: int = 0         # internal gemini 계열 thinkingBudget
@@ -255,9 +263,15 @@ def _internal_chat(conf: AIConfig, messages: list[dict], max_tokens: int) -> str
         data = _post_json(conf, f"{conf.base_url}/openai/deployments/{conf.model}/chat/completions"
                                 f"?api-version={conf.azure_api_version}", body)
         try:
-            return data["choices"][0]["message"]["content"] or ""
+            choice = data["choices"][0]
+            text = choice["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as e:
             raise AIError(f"AI 응답 모양이 예상과 달라요: {str(data)[:200]}") from e
+        if not text.strip():
+            why = choice.get("finish_reason")
+            hint = " 출력 한도에 걸렸어요(max_tokens·report_max_tokens 를 올려 주세요)." if why == "length" else ""
+            raise AIError(f"AI 응답이 비어 있어요 (finish_reason={why}).{hint}")
+        return text
     if model.startswith("gpt"):
         items = []
         for m in turns:
@@ -433,6 +447,26 @@ def _product_line(product: dict) -> str:
     return " ".join(b for b in bits if b).strip() or product.get("product_id", "")
 
 
+def _product_facts(product: dict) -> str:
+    """AI 에 주는 상품 정보 한 덩이: 이름, 가격, 용량, 카테고리, 평점. 슬라이드 제목 줄에 쓴다."""
+    lines = [f"상품: {_product_line(product)}"]
+    cur = product.get("currency") or ""
+    if product.get("price") is not None:
+        lp = product.get("list_price")
+        lines.append(f"판매가: {product['price']:,} {cur}".rstrip()
+                     + (f" (정가 {lp:,} {cur})".rstrip() if lp and lp != product["price"] else ""))
+    for table in product.get("notice") or []:
+        for k, v in (table.get("items") or {}).items():
+            if "용량" in k or "중량" in k:
+                lines.append(f"용량: {' '.join(str(v).split())[:80]}")
+                break
+    if product.get("category"):
+        lines.append(f"카테고리: {product['category']}")
+    if product.get("rating") is not None:
+        lines.append(f"사이트 평점: {product['rating']} (리뷰 {product.get('review_count') or '?'}개)")
+    return "\n".join(lines)
+
+
 def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Path, prompt: str,
                    progress: Callable[[str], None] = lambda _t: None) -> tuple[str, dict]:
     files, source = image_files(folder)
@@ -448,7 +482,7 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
         raise ValueError("이미지를 열지 못했어요.")
     n = max(1, conf.images_per_call)
     batches = [chunks[i:i + n] for i in range(0, len(chunks), n)]
-    head = f"상품: {_product_line(product)}\n\n"
+    head = _product_facts(product) + "\n\n"
     ings = " ".join((product.get("ingredients") or "").split())
     tail = f"\n\n[전성분]\n{ings}" if ings else "\n\n[전성분]\n수집되지 않음"
     meta = {"source": source, "files": len(files), "chunks": len(chunks), "calls": 0,
@@ -463,7 +497,8 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     if len(batches) == 1:
         progress(f"이미지 {len(chunks)}장 읽는 중")
         meta["calls"] = 1
-        return chat_fn([{"role": "user", "content": content(head + prompt + tail, batches[0])}]), meta
+        return chat_fn([{"role": "user", "content": content(head + prompt + tail, batches[0])}],
+                       max_tokens=conf.report_max_tokens), meta
 
     notes = []
     for i, b in enumerate(batches, 1):
@@ -476,7 +511,7 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     final = chat_fn([{"role": "user", "content":
                       head + "아래는 이 상품의 상세 페이지를 위에서부터 묶음별로 옮겨 적은 메모입니다. "
                              "이 메모와 아래 전성분만 근거로 다음 요청에 답하세요.\n\n" + prompt + tail
-                             + "\n\n---\n\n" + "\n\n".join(notes)}])
+                             + "\n\n---\n\n" + "\n\n".join(notes)}], max_tokens=conf.report_max_tokens)
     meta["calls"] += 1
     meta["notes"] = notes
     return final, meta
@@ -506,7 +541,7 @@ def analyze_reviews(chat_fn: Callable, conf: AIConfig, product: dict, reviews: l
         raise ValueError("저장된 리뷰가 없어요. 수집에서 '리뷰'를 켜고 먼저 받아 주세요.")
     text, used = review_text(reviews, conf.review_chars)
     dist = ", ".join(f"{k}점 {v}개" for k, v in (stats.get("rating_dist") or {}).items())
-    head = (f"상품: {_product_line(product)}\n"
+    head = (_product_facts(product) + "\n"
             f"저장된 리뷰 {len(reviews)}개 중 {used}개를 넣었습니다"
             f" ({stats.get('oldest') or '?'} - {stats.get('latest') or '?'})."
             + (f" 평점 분포: {dist}." if dist else "") + "\n\n")

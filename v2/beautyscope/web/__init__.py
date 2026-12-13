@@ -309,7 +309,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
     @app.post("/analysis/prompt/reset")
     def prompt_reset(request: Request, kind: str = Form("image"), back: str = Form("")):
         if kind in ("image", "review"):
-            queue.set_setting(f"prompt_{kind}", ai.DEFAULT_IMAGE_PROMPT if kind == "image" else ai.DEFAULT_REVIEW_PROMPT)
+            queue.clear_setting(f"prompt_{kind}")   # 저장본을 지워 늘 현재 기본 지시문을 쓴다
         return go(request, back if back.startswith("/") and not back.startswith("//") else "/analysis")
 
     @app.post("/analysis/{site}/{pid}")
@@ -319,7 +319,12 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         kinds = ["image", "review"] if kind == "both" else [kind] if kind in ("image", "review") else []
         for k in kinds:
             text = (prompt_image if k == "image" else prompt_review).strip()
-            if text:
+            default = ai.DEFAULT_IMAGE_PROMPT if k == "image" else ai.DEFAULT_REVIEW_PROMPT
+            if text and _same_prompt(text, default):
+                # 입력칸에 미리 채워 둔 기본 지시문을 그대로 낸 것. 저장하면 나중에 기본값을 고쳐도 옛 글이 남는다
+                queue.clear_setting(f"prompt_{k}")
+                text = ""
+            elif text:
                 queue.set_setting(f"prompt_{k}", text)
             queue.add("analyze", site, pid, {"kind": k, "prompt": text or prompts()[k]}, who(request))
         return go(request, f"/analysis?sel={quote(site)}:{quote(pid)}")
@@ -348,6 +353,12 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
                         headers={"Content-Disposition": f"attachment; filename=\"{site}_{pid}_report.md\""})
 
     return app
+
+
+def _same_prompt(a: str, b: str) -> bool:
+    """줄바꿈(브라우저는 CRLF 로 보낸다)과 앞뒤 공백만 다르면 같은 지시문."""
+    norm = lambda s: "\n".join(line.rstrip() for line in s.replace("\r\n", "\n").strip().split("\n"))  # noqa: E731
+    return norm(a) == norm(b)
 
 
 _VERSION = str(int(time.time()))
