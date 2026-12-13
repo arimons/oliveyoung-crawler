@@ -2,6 +2,9 @@
 
 - OpenAI 호환 /v1/chat/completions 주소면 어디든 쓴다(사내 llama-server, OpenAI, 그 밖의 호환 서버).
   설정은 beautyscope.json 의 "ai" 칸이나 환경변수 BEAUTYSCOPE_AI_BASE_URL / _MODEL / _KEY.
+- "api": "internal" 이면 사내 AI Studio 엔드포인트로 보낸다. OpenAI 호환이 아니라서 모델 이름으로 길을 가른다.
+  gpt 계열은 {base_url}/openai/responses, gemini 계열은 {base_url}/v1beta/models/{model}:generateContent.
+  주소·열쇠는 base_url_env / api_key_env 에 적은 환경변수에서 읽고, env_file 을 주면 그 파일에서 그 이름들만 읽는다.
 - 상세 이미지는 화면 순서대로 이어 붙인 긴 그림을 AI 가 글자를 읽을 수 있는 높이로 겹치게 잘라 보낸다.
   한 번에 보낼 장 수를 넘으면 묶음마다 '보이는 내용 옮겨 적기'를 먼저 하고, 마지막에 그 메모를 모아 정리한다.
 - 기본 프롬프트는 예전 수집기(frontend/static/js/app.js)에서 쓰던 것을 그대로 가져왔다. 화면에서 고쳐 쓸 수 있다.
@@ -90,18 +93,47 @@ class AIConfig:
     max_chunks: int = 60             # 상품 하나에서 보낼 최대 조각 수
     review_chars: int = 30000        # 리뷰 분석에 넣을 최대 글자 수
     max_tokens: int = 4000
+    api: str = "openai"              # "openai"(OpenAI 호환) 또는 "internal"(사내 AI Studio)
+    reasoning_effort: str = "low"    # internal gpt 계열에 보내는 reasoning.effort
+    thinking_budget: int = 0         # internal gemini 계열 thinkingBudget
+    verify_ssl: bool = True
 
     @property
     def ready(self) -> bool:
         return bool(self.base_url and self.model)
 
 
+def read_env_file(path: str, names: set[str]) -> dict[str, str]:
+    """KEY=VALUE 꼴 파일에서 names 에 든 이름만 읽는다. 파일이 없으면 빈 사전."""
+    out: dict[str, str] = {}
+    try:
+        lines = Path(os.path.expanduser(path)).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip().removeprefix("export ").strip()
+        if k in names:
+            out[k] = v.strip().strip("'\"").strip()
+    return out
+
+
 def ai_config(cfg: dict) -> AIConfig:
     raw = dict(cfg.get("ai") or {})
     conf = AIConfig(**{k: v for k, v in raw.items() if k in AIConfig.__dataclass_fields__})
-    key_env = raw.get("api_key_env")
-    if key_env and os.environ.get(key_env):
-        conf.api_key = os.environ[key_env]
+    key_env, url_env, ssl_env = raw.get("api_key_env"), raw.get("base_url_env"), raw.get("verify_ssl_env")
+    names = {n for n in (key_env, url_env, ssl_env) if n}
+    env = read_env_file(raw["env_file"], names) if raw.get("env_file") and names else {}
+    env.update({n: os.environ[n] for n in names if os.environ.get(n)})
+    if url_env and env.get(url_env):
+        conf.base_url = env[url_env]
+    if key_env and env.get(key_env):
+        conf.api_key = env[key_env]
+    if ssl_env and env.get(ssl_env):
+        conf.verify_ssl = env[ssl_env].strip().lower() not in {"0", "false", "no"}
     conf.base_url = os.environ.get("BEAUTYSCOPE_AI_BASE_URL", conf.base_url).rstrip("/")
     conf.model = os.environ.get("BEAUTYSCOPE_AI_MODEL", conf.model)
     conf.api_key = os.environ.get("BEAUTYSCOPE_AI_KEY", conf.api_key)
@@ -116,6 +148,8 @@ def chat(conf: AIConfig, messages: list[dict], max_tokens: int | None = None) ->
     """OpenAI 호환 채팅 요청 한 번. 응답 글자만 돌려준다."""
     if not conf.ready:
         raise AIError("AI 주소와 모델이 설정되지 않았어요. beautyscope.json 의 \"ai\" 칸을 채워 주세요.")
+    if conf.api == "internal":
+        return clean_text(_internal_chat(conf, messages, max_tokens or conf.max_tokens))
     body = {"model": conf.model, "messages": messages, "max_tokens": max_tokens or conf.max_tokens,
             **(conf.extra_body or {})}
     url = conf.base_url + "/chat/completions"
@@ -136,6 +170,88 @@ def chat(conf: AIConfig, messages: list[dict], max_tokens: int | None = None) ->
     except (KeyError, IndexError, TypeError) as e:
         raise AIError(f"AI 응답 모양이 예상과 달라요: {str(data)[:200]}") from e
     return clean_text(text)
+
+
+def _post_json(conf: AIConfig, url: str, body: dict) -> dict:
+    headers = {"Content-Type": "application/json"}
+    if conf.api_key:
+        headers["Authorization"] = f"Bearer {conf.api_key}"
+    ctx = None
+    if not conf.verify_ssl:
+        import ssl
+        ctx = ssl._create_unverified_context()
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=conf.timeout, context=ctx) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        raise AIError(f"AI 서버가 {e.code} 로 거절했어요: {detail}") from e
+    except urllib.error.URLError as e:
+        raise AIError(f"AI 서버에 닿지 못했어요: {e.reason}") from e
+
+
+def _parts(content) -> list[tuple[str, str]]:
+    """OpenAI 형식 content 를 (종류, 값) 목록으로. 종류는 text 또는 image(data URL)."""
+    if isinstance(content, str):
+        return [("text", content)]
+    out = []
+    for p in content or []:
+        if p.get("type") == "text":
+            out.append(("text", p.get("text") or ""))
+        elif p.get("type") == "image_url":
+            out.append(("image", (p.get("image_url") or {}).get("url") or ""))
+    return out
+
+
+def _internal_chat(conf: AIConfig, messages: list[dict], max_tokens: int) -> str:
+    """사내 AI Studio 엔드포인트. OpenAI 형식 messages 를 모델 계열 형식으로 바꿔 보낸다."""
+    system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system" and isinstance(m.get("content"), str))
+    turns = [m for m in messages if m.get("role") != "system"]
+    model = conf.model.lower()
+    if model.startswith("gpt"):
+        items = []
+        for m in turns:
+            kind = "output_text" if m.get("role") == "assistant" else "input_text"
+            items.append({"role": m.get("role", "user"), "content": [
+                {"type": kind, "text": v} if t == "text" else {"type": "input_image", "image_url": v}
+                for t, v in _parts(m.get("content"))]})
+        body = {"model": conf.model, "input": items, "max_output_tokens": max_tokens}
+        if system:
+            body["instructions"] = system
+        if conf.reasoning_effort:
+            body["reasoning"] = {"effort": conf.reasoning_effort}
+        data = _post_json(conf, conf.base_url + "/openai/responses", body)
+        if isinstance(data.get("output_text"), str) and data["output_text"]:
+            return data["output_text"]
+        texts = [c.get("text", "") for item in data.get("output") or [] if item.get("type") == "message"
+                 for c in item.get("content") or [] if c.get("type") == "output_text"]
+        if not texts:
+            raise AIError(f"AI 응답에 글이 없어요 (상태 {data.get('status')}, {str(data.get('incomplete_details'))[:120]})")
+        return "\n".join(t for t in texts if t)
+    if model.startswith("gemini"):
+        contents = []
+        for m in turns:
+            parts = []
+            for t, v in _parts(m.get("content")):
+                if t == "text":
+                    parts.append({"text": v})
+                else:
+                    head, _, b64 = v.partition(",")
+                    mime = head.removeprefix("data:").split(";")[0] or "image/jpeg"
+                    parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+            contents.append({"role": "model" if m.get("role") == "assistant" else "user", "parts": parts})
+        body = {"contents": contents, "generationConfig": {
+            "maxOutputTokens": max_tokens, "thinkingConfig": {"thinkingBudget": conf.thinking_budget}}}
+        if system:
+            body["systemInstruction"] = {"parts": [{"text": system}]}
+        data = _post_json(conf, f"{conf.base_url}/v1beta/models/{conf.model}:generateContent", body)
+        try:
+            parts = data["candidates"][0]["content"]["parts"]
+        except (KeyError, IndexError, TypeError) as e:
+            raise AIError(f"AI 응답 모양이 예상과 달라요: {str(data)[:200]}") from e
+        return "\n".join(p.get("text", "") for p in parts if p.get("text"))
+    raise AIError(f"사내 엔드포인트는 gpt·gemini 계열 모델만 부를 수 있어요 (지금: {conf.model})")
 
 
 def clean_text(text: str) -> str:
