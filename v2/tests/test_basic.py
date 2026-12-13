@@ -317,6 +317,14 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual(len(oy.reviews("A000001004727", max_reviews=40)), 25)
         self.assertEqual([c[2]["json"].get("cursorId") for c in sess.calls], [None, 72507464, 72507183])
 
+    def test_same_day_reviews_newest_first(self):
+        from beautyscope.models import Review
+        st = tmp_store()
+        st.add_reviews([Review("oliveyoung", "A000001004727", str(i), f"리뷰 {i}", "2026-12-13", 5.0) for i in (72507183, 72507464, 72507001)]
+                       + [Review("oliveyoung", "A000001004727", "72506000", "어제 리뷰", "2026-12-12", 4.0)])
+        self.assertEqual([r["review_id"] for r in st.reviews("oliveyoung", "A000001004727")],
+                         ["72507464", "72507183", "72507001", "72506000"])
+
     def test_review_api_unreadable_response_is_saved(self):
         st = tmp_store()
         sess = FakeSession([FakeResp(200, '{"모르는": "리뷰 모양"}')])

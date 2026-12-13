@@ -77,7 +77,10 @@ class Store:
 
     def reviews(self, site: str, product_id: str) -> list[dict]:
         rows = self.db.execute(
-            "SELECT * FROM reviews WHERE site=? AND product_id=? ORDER BY date DESC", (site, product_id)
+            "SELECT * FROM reviews WHERE site=? AND product_id=? "
+            # 같은 날짜 안에서는 리뷰 번호가 큰(나중에 쓴) 것이 먼저. 번호가 숫자가 아니면 모은 순서
+            "ORDER BY date DESC, CASE WHEN review_id GLOB '[0-9]*' THEN CAST(review_id AS INTEGER) END DESC, "
+            "collected_at DESC", (site, product_id)
         ).fetchall()
         return [dict(r) for r in rows]
 

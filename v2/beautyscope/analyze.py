@@ -34,9 +34,9 @@ def export(store: Store, site: str, product_id: str, out_dir: str = "exports") -
     base = out / f"{site}_{product_id}"
     with open(f"{base}_reviews.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["date", "rating", "skin_info", "option", "helpful", "text"])
+        w.writerow(["date", "rating", "skin_info", "option", "helpful", "review_id", "text"])
         for r in rows:
-            w.writerow([r["date"], r["rating"], r["skin_info"], r["option"], r["helpful"], r["text"]])
+            w.writerow([r["date"], r["rating"], r["skin_info"], r["option"], r["helpful"], r["review_id"], r["text"]])
     with open(f"{base}_reviews.txt", "w", encoding="utf-8") as f:
         for r in rows:
             f.write(f"[{r['date']}] ★{r['rating'] if r['rating'] is not None else '-'} {r['text']}\n")
