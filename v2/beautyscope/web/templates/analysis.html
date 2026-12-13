@@ -51,6 +51,7 @@
         <div class="row no-print" style="flex-shrink:0">
           <a class="btn btn-primary btn-sm" href="{{ u('/report/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) }}">보고서 보기</a>
           <a class="btn btn-sm" href="{{ u('/report/' ~ sel.site ~ '/' ~ (sel.pid|urlencode) ~ '/download') }}">.md 내려받기</a>
+          <a class="btn btn-sm" href="{{ u('/report/' ~ sel.site ~ '/' ~ (sel.pid|urlencode) ~ '/pptx') }}">PPT 초안</a>
         </div>
       </div>
       <div class="facts">

@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import ai, analyze, ops, report
+from .. import ai, analyze, ops, report, slides
 from ..jobs import JobQueue, Runner, Worker
 from ..sites import ADAPTERS, site_for_url
 from ..store import Store
@@ -351,6 +351,26 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         md = report_md(site, pid)
         return Response(md.encode("utf-8"), media_type="text/markdown; charset=utf-8",
                         headers={"Content-Disposition": f"attachment; filename=\"{site}_{pid}_report.md\""})
+
+    @app.get("/report/{site}/{pid}/pptx")
+    def report_pptx(site: str, pid: str):
+        """신제품 커미티 양식에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다."""
+        _check_site(site); _check_pid(pid)
+        p = store().get_product(site, pid)
+        if not p:
+            raise HTTPException(404, "저장된 상품이 없어요.")
+        img = queue.latest_analysis(site, pid, "image") or {}
+        rev = queue.latest_analysis(site, pid, "review") or {}
+        conf = (ops.load_config(config) or {}).get("slides") or {}
+        try:
+            data = slides.build_pptx(conf.get("template") or slides.DEFAULT_TEMPLATE, p,
+                                     img.get("result") or "", rev.get("result") or "",
+                                     int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"))
+        except slides.SlideError as e:
+            raise HTTPException(409, str(e))
+        name = f"committee_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        headers={"Content-Disposition": f"attachment; filename=\"{name}\""})
 
     return app
 

@@ -1,0 +1,142 @@
+"""커미티 PPT 초안: 가짜 양식(칸 이름만 회사 양식과 같음)에 분석 결과를 채운다. 회사 양식 파일은 저장소에 없다."""
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+from pptx import Presentation
+from pptx.util import Cm, Pt
+from PIL import Image
+
+from beautyscope import slides
+
+IMAGE_MD = """## 1. 슬라이드 제목
+[출시 ?] 묶음 세트 2종 (10,000 KRW / 24ml)
+
+## 2. 핵심 이미지 (상단 띠, 2줄)
+브랜드의 핵심 이미지: 성분에 진심
+고순도 원료를 앞세움
+
+## 3. 인사이트 (한 줄)
+**알파**
+인사이트 : 알파 인사이트 문장
+**베타**
+인사이트 : 베타 인사이트 문장
+
+## 4. 제형 성분 분석 (좌측 칸)
+**알파 진정 마스크**
+진정은 빠르게
+● 제형 타입 추정: 수계 젤
+● 핵심 성분: 알파 50 PPM
+**베타 보습 마스크**
+보습은 오래
+● 제형 타입 추정: O/W 에멀전
+
+## 5. 기술 소통 특징 (우측 칸, 효능·소재)
+**알파 진정 마스크**
+● 알파 임상 108% 개선
+**베타 보습 마스크**
+● 베타 임상 120% 개선
+**브랜드 공통**
+● 비건 인증
+
+## 6. 부록: 임상·효능 수치 전체
+- 알파 108%
+"""
+
+REVIEW_MD = """## 슬라이드 요약 (우측 칸)
+● 체감 리뷰 40개: 촉촉함 호평
+● 소수: 유분감
+
+## 긍정 체감
+"""
+
+PRODUCT = {"site": "oliveyoung", "product_id": "A1", "brand": "브랜드", "name": "묶음 세트 2종",
+           "ingredients": "[알파 진정 마스크] 정제수, 알파, 카보머\n[베타 보습 마스크] 정제수, 베타, 세라마이드엔피"}
+
+
+def make_template(path: Path) -> None:
+    """회사 양식처럼: 표지 + 제품 예시 2장. 3번째 슬라이드에 칸 이름을 맞추고 큰 예시 사진과 작은 아이콘을 둔다."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Cm(33.9), Cm(19.1)
+    layout = prs.slide_layouts[6]
+    for _ in range(3):
+        prs.slides.add_slide(layout)
+    s = prs.slides[2]
+    boxes = {"제목 2": (0.5, 0.3, 29, 1.2), "TextBox 6": (6, 1.8, 26, 1.9), "TextBox 31": (7, 4, 25, 1.6),
+             "직사각형 37": (0.5, 5.9, 19, 1), "직사각형 44": (0.5, 7, 19, 11), "직사각형 39": (20, 5.9, 13, 1),
+             "직사각형 34": (20, 7.2, 13, 10.7)}
+    for name, (x, y, w, h) in boxes.items():
+        tb = s.shapes.add_textbox(Cm(x), Cm(y), Cm(w), Cm(h))
+        tb.name = name
+        tb.text_frame.text = "예시 글"
+        tb.text_frame.add_paragraph().text = "둘째 예시"
+        tb.text_frame.paragraphs[0].runs[0].font.size = Pt(11)
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 40), "red").save(buf, "PNG")
+    buf.seek(0)
+    s.shapes.add_picture(buf, Cm(2), Cm(2), Cm(3), Cm(3)).name = "예시 사진"
+    buf.seek(0)
+    s.shapes.add_picture(buf, Cm(6), Cm(4), Cm(1), Cm(1)).name = "아이콘"
+    prs.save(path)
+
+
+class SlidesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tpl = Path(self.tmp.name) / "committee.pptx"
+        make_template(self.tpl)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def texts(self, slide) -> dict:
+        return {sh.name: sh.text_frame.text for sh in slide.shapes if sh.has_text_frame}
+
+    def test_one_slide_per_product_with_its_own_lines(self):
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD)))
+        self.assertEqual(len(prs.slides), 2)                       # 표지·예시 슬라이드는 빠지고 제품 2장
+        a, b = (self.texts(s) for s in prs.slides)
+        self.assertEqual(a["제목 2"], "[출시 ?] 알파 진정 마스크 (10,000 KRW / 24ml)")
+        self.assertEqual(a["TextBox 31"], "인사이트 : 알파 인사이트 문장")
+        self.assertEqual(b["TextBox 31"], "인사이트 : 베타 인사이트 문장")
+        self.assertIn("알파 50 PPM", a["직사각형 44"])
+        self.assertIn("정제수, 알파, 카보머", a["직사각형 44"])          # 이 제품 몫 전성분만
+        self.assertNotIn("세라마이드엔피", a["직사각형 44"])
+        self.assertIn("알파 임상", a["직사각형 34"])
+        self.assertNotIn("베타 임상", a["직사각형 34"])
+        self.assertIn("비건 인증", b["직사각형 34"])                    # 공통 묶음은 두 장 모두
+        self.assertIn("촉촉함 호평", b["직사각형 34"])                   # 리뷰 요약
+        self.assertIn("SNS 바이럴", a["직사각형 34"])
+        self.assertIn("[리뷰 AI 분석]", prs.slides[0].notes_slide.notes_text_frame.text)
+
+    def test_sample_photos_removed_but_icons_kept(self):
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD)))
+        for s in prs.slides:
+            pics = [sh.name for sh in s.shapes if sh.shape_type == 13]
+            self.assertEqual(pics, ["아이콘"])
+
+    def test_single_product_keeps_title(self):
+        md = IMAGE_MD.split("## 3.")[0] + "## 3. 인사이트\n인사이트 : 하나\n\n## 4. 제형 성분 분석\n**알파 진정 마스크**\n● 하나\n"
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, {**PRODUCT, "ingredients": "정제수, 알파"}, md, "")))
+        t = self.texts(prs.slides[0])
+        self.assertEqual(t["제목 2"], "[출시 ?] 묶음 세트 2종 (10,000 KRW / 24ml)")
+        self.assertIn("정제수, 알파", t["직사각형 44"])
+
+    def test_long_text_is_shrunk_to_fit(self):
+        lines = [("● " + "가" * 40, 11, True)] * 30
+        fitted = slides.fit(lines, 13, 10.7)
+        self.assertLess(fitted[0][1], 11)
+        self.assertGreaterEqual(fitted[0][1], 7)
+
+    def test_errors_are_explained(self):
+        with self.assertRaises(slides.SlideError):
+            slides.build_pptx(Path(self.tmp.name) / "없음.pptx", PRODUCT, IMAGE_MD, "")
+        with self.assertRaises(slides.SlideError):
+            slides.build_pptx(self.tpl, PRODUCT, "", "")
+        with self.assertRaises(slides.SlideError):
+            slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, "", shapes={"left": "없는 칸"})
+
+
+if __name__ == "__main__":
+    unittest.main()

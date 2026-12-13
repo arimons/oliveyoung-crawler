@@ -173,6 +173,11 @@ class WebPages(unittest.TestCase):
         self.assertEqual(q.setting("prompt_image"), "")   # 저장본이 지워져 기본 지시문을 쓴다
         self.assertEqual(self.c.get("/analysis?sel=oliveyoung:A0001").status_code, 200)
 
+    def test_pptx_explains_missing_template(self):
+        r = self.c.get("/report/oliveyoung/A0001/pptx")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("양식", r.text)
+
     def test_unchanged_default_prompt_is_not_frozen(self):
         # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 저장하지 않는다
         crlf = ai.DEFAULT_REVIEW_PROMPT.replace("\n", "\r\n")
