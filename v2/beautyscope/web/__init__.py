@@ -94,14 +94,35 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     def site_status() -> list[dict]:
         s = store()
+        cap = ops.fetch_settings(ops.load_config(config)).daily_cap
         rows = []
         for site in ADAPTERS:
             cd = s.cooldown(site)
-            rows.append({"site": site, "name": SITE_NAMES.get(site, site), "today": s.requests_today(site),
+            today = s.requests_today(site)
+            rows.append({"site": site, "name": SITE_NAMES.get(site, site), "today": today, "cap": cap,
+                         "pct": min(100, round(100 * today / cap)) if cap else 0,
                          "images_today": s.requests_today(site + "_img"),
                          "cooldown_until": time.strftime("%m-%d %H:%M", time.localtime(cd[0])) if cd else "",
                          "cooldown_reason": cd[1] if cd else ""})
         return rows
+
+    def decorate(jobs: list[dict]) -> list[dict]:
+        """작업 목록에 긴 주소 대신 보여 줄 상품 이름·번호를 붙인다."""
+        s = store()
+        for j in jobs:
+            j["label"], j["pid"] = j.get("target") or "", ""
+            if j["kind"] == "search":
+                j["label"] = "랭킹" if (j.get("params") or {}).get("ranking") else f"'{j['target']}' 검색"
+                continue
+            try:
+                pid = j["target"] if j["kind"] == "analyze" else ops.product_id_of(j["site"], j["target"])
+            except Exception:  # noqa: BLE001 - 번호를 못 뽑으면 입력 그대로 보인다
+                pid = ""
+            if pid:
+                j["pid"] = pid
+                p = s.get_product(j["site"], pid)
+                j["label"] = (p or {}).get("name") or pid
+        return jobs
 
     # ── 공통 ─────────────────────────────────────────
     @app.get("/")
@@ -111,7 +132,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
     @app.get("/jobs", response_class=HTMLResponse)
     def jobs_fragment(request: Request, lane: str = "net"):
         kinds = ("analyze",) if lane == "ai" else ("collect", "search")
-        return render(request, "_jobs.html", "", jobs=queue.recent(40, kinds), lane=lane)
+        return render(request, "_jobs.html", "", jobs=decorate(queue.recent(40, kinds)), lane=lane)
 
     @app.post("/jobs/{job_id}/cancel")
     def cancel_job(request: Request, job_id: int, back: str = Form("/collect")):
@@ -131,8 +152,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
     # ── 수집 ─────────────────────────────────────────
     @app.get("/collect", response_class=HTMLResponse)
     def collect_page(request: Request):
-        return render(request, "collect.html", "collect", jobs=queue.recent(40, ("collect", "search")),
-                      site_rows=site_status())
+        return render(request, "collect.html", "collect", jobs=decorate(queue.recent(40, ("collect", "search"))),
+                      site_rows=site_status(), recent=store().list_products(limit=8))
 
     @app.post("/collect")
     def collect_submit(request: Request, targets: str = Form(""), site: str = Form("oliveyoung"),
@@ -274,7 +295,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
                 ctx = product_context(s_site, _check_pid(s_pid), "ai")
         conf = ai.ai_config(ops.load_config(config))
         return render(request, "analysis.html", "analysis", items=items, q=q, sel=ctx, prompts=prompts(),
-                      ai_conf=conf, jobs=queue.recent(20, ("analyze",)))
+                      ai_conf=conf, jobs=decorate(queue.recent(20, ("analyze",))))
 
     @app.post("/analysis/prompt/reset")
     def prompt_reset(request: Request, kind: str = Form("image"), back: str = Form("")):

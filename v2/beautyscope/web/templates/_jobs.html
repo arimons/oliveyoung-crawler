@@ -1,27 +1,47 @@
 {% set kind_names = {'collect': '수집', 'search': '검색', 'analyze': 'AI 분석'} %}
 {% set status_names = {'queued': '대기', 'running': '진행 중', 'done': '완료', 'failed': '멈춤', 'cancelled': '취소됨'} %}
+{% set status_tone = {'running': 'run', 'done': 'ok', 'failed': 'bad', 'queued': '', 'cancelled': 'warn'} %}
+{% set stages = ['상품 정보', '이미지', '리뷰'] %}
 {% if not jobs %}<div class="empty">아직 작업이 없어요.</div>{% endif %}
-<div class="jobs">
+<ul class="jobs">
 {% for j in jobs %}
-  <div class="job">
+  {% set p = j.params or {} %}
+  <li class="job {{ 'is-' ~ j.status }}">
     <div class="job-top">
-      <span class="badge {{ {'running':'run','done':'ok','failed':'bad','queued':'','cancelled':'warn'}[j.status] }}">{% if j.status == 'running' %}<span class="dot"></span>{% endif %}{{ status_names[j.status] }}</span>
-      <span class="badge site">{{ site_names.get(j.site, j.site) }}</span>
-      <span class="job-title" title="{{ j.target }}">{{ kind_names.get(j.kind, j.kind) }}{% if j.kind == 'analyze' %} ({{ '상세이미지' if (j.params or {}).get('kind') == 'image' else '리뷰' }}){% endif %} · {{ j.target }}</span>
+      <span class="badge {{ status_tone[j.status] }}">{% if j.status == 'running' %}<span class="dot"></span>{% endif %}{{ status_names[j.status] }}</span>
+      <span class="job-kind">{{ kind_names.get(j.kind, j.kind) }}{% if j.kind == 'analyze' %} · {{ '상세 이미지' if p.get('kind') == 'image' else '리뷰' }}{% endif %}</span>
       {% if j.status in ('queued', 'running') %}
-      <form class="inline" method="post" action="{{ u('/jobs/' ~ j.id ~ '/cancel') }}" style="margin-left:auto">
-        <input type="hidden" name="back" value="{{ back or ('/analysis' if lane == 'ai' else '/collect') }}">
-        <button class="btn btn-sm" type="submit">취소</button>
+      <form class="inline job-cancel" method="post" action="{{ u('/jobs/' ~ j.id ~ '/cancel') }}">
+        <input type="hidden" name="back" value="{{ '/analysis' if lane == 'ai' else '/collect' }}">
+        <button class="link-btn" type="submit">취소</button>
       </form>
       {% endif %}
     </div>
-    {% if j.step %}<div class="job-step">{{ j.step }}</div>{% endif %}
-    {% if j.error %}<div class="job-err">{{ j.error }}</div>{% endif %}
-    <div class="faint small mono">{{ (j.created_at or '')[5:16] }}{% if j.created_by %} · {{ j.created_by }}{% endif %}
-      {% if j.status == 'done' and j.kind == 'collect' and j.result is mapping and j.result.product_id %} · <a href="{{ u('/products/' ~ j.site ~ '/' ~ j.result.product_id) }}">상품 보기</a>{% endif %}
-      {% if j.status == 'done' and j.kind == 'search' %} · <a href="{{ u('/products?fsite=' ~ j.site) }}">DB에서 보기</a>{% endif %}
-      {% if j.status == 'done' and j.kind == 'analyze' %} · <a href="{{ u('/report/' ~ j.site ~ '/' ~ j.target) }}">보고서</a>{% endif %}
+    <div class="job-title" title="{{ j.target }}">
+      {%- if j.pid and j.status == 'done' -%}
+        <a href="{{ u('/products/' ~ j.site ~ '/' ~ (j.pid|urlencode)) }}">{{ j.label }}</a>
+      {%- else -%}{{ j.label }}{%- endif -%}
     </div>
-  </div>
+    <div class="job-meta">
+      <span class="badge site">{{ site_names.get(j.site, j.site) }}</span>
+      {% if j.pid and j.pid != j.label %}<span class="mono">{{ j.pid }}</span>{% endif %}
+      <span class="mono">{{ (j.created_at or '')[5:16] }}</span>
+      {% if j.created_by %}<span>{{ j.created_by }}</span>{% endif %}
+    </div>
+    {% if j.kind == 'collect' and j.status == 'running' %}
+      {% set now = 0 if '상품' in (j.step or '') else 1 if '이미지' in (j.step or '') else 2 if '리뷰' in (j.step or '') else 0 %}
+      <ol class="stages">
+        {% for st in stages %}
+          {% set on = (loop.index0 == 0) or (loop.index0 == 1 and p.get('images', True)) or (loop.index0 == 2 and p.get('reviews', True)) %}
+          <li class="{{ 'done' if loop.index0 < now else 'now' if loop.index0 == now else '' }}{{ ' skip' if not on }}">{{ st }}</li>
+        {% endfor %}
+      </ol>
+    {% elif j.step %}
+      <div class="job-step">{{ j.step }}</div>
+    {% endif %}
+    {% if j.error %}<div class="job-err">{{ j.error }}</div>{% endif %}
+    {% if j.status == 'done' and j.kind == 'analyze' %}<div class="job-step"><a href="{{ u('/report/' ~ j.site ~ '/' ~ (j.target|urlencode)) }}">보고서 보기</a></div>{% endif %}
+    {% if j.status == 'done' and j.kind == 'search' %}<div class="job-step"><a href="{{ u('/products?fsite=' ~ j.site) }}">DB에서 보기</a></div>{% endif %}
+  </li>
 {% endfor %}
-</div>
+</ul>

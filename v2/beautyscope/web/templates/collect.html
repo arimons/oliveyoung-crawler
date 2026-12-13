@@ -1,74 +1,104 @@
 {% extends "base.html" %}
 {% block title %}수집 · 상품 수집기{% endblock %}
 {% block body %}
+<div class="page-head">
+  <h1>상품 수집</h1>
+  <p class="muted small">상품 주소를 넣으면 상세 이미지, 전성분, 리뷰를 뒤에서 차례로 받아 DB에 쌓아요.</p>
+</div>
 <div class="cols">
-  <div style="display:grid;gap:12px">
+  <div class="stack">
     <section class="panel">
-      <div class="panel-head"><h2>상품 수집</h2></div>
-      <form method="post" action="{{ u('/collect') }}">
-        <div class="field">
-          <label for="targets">상품 주소나 상품번호 (한 줄에 하나)</label>
-          <textarea id="targets" name="targets" rows="5" placeholder="https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=A000000000000&#10;https://www.sephora.com/product/...&#10;A000000000000"></textarea>
-          <p class="hint">주소를 넣으면 사이트를 알아서 골라요. 상품번호만 넣을 때는 아래에서 사이트를 골라 주세요.</p>
+      <nav class="tabs" role="tablist" data-tabs>
+        <a href="#by-url" class="on" data-tab="by-url">주소로 수집</a>
+        <a href="#by-search" data-tab="by-search">검색해서 담기</a>
+      </nav>
+
+      <form id="by-url" class="tab-pane" method="post" action="{{ u('/collect') }}">
+        <textarea name="targets" rows="4" class="url-box" aria-label="상품 주소나 상품번호, 한 줄에 하나" placeholder="상품 주소나 상품번호를 한 줄에 하나씩&#10;https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=…&#10;https://www.sephora.com/product/…"></textarea>
+        <div class="optbar">
+          <div class="opt">
+            <span class="opt-label">받을 것</span>
+            <label class="chip"><input type="checkbox" name="images" value="1" checked><span>상세 이미지 · 사진</span></label>
+            <label class="chip"><input type="checkbox" name="reviews" value="1" checked><span>리뷰</span></label>
+          </div>
+          <div class="opt">
+            <label class="opt-label" for="review_max">리뷰 최대</label>
+            <input id="review_max" type="number" name="review_max" value="300" min="1" max="5000" class="w-num">
+          </div>
+          <div class="opt">
+            <label class="opt-label" for="since">이후만</label>
+            <input id="since" type="text" name="since" placeholder="2026-01-01" class="w-date mono" pattern="\d{4}-\d{2}-\d{2}">
+          </div>
+          <div class="opt">
+            <label class="opt-label" for="site">번호만 넣을 때</label>
+            <select id="site" name="site">
+              {% for s in sites %}<option value="{{ s }}">{{ site_names.get(s, s) }}</option>{% endfor %}
+            </select>
+          </div>
+          <button class="btn btn-primary push" type="submit">수집 시작</button>
         </div>
-        <div class="row" style="margin-bottom:12px">
+      </form>
+
+      <form id="by-search" class="tab-pane" method="post" action="{{ u('/search') }}" hidden>
+        <div class="optbar">
           <select name="site" aria-label="사이트">
             {% for s in sites %}<option value="{{ s }}">{{ site_names.get(s, s) }}</option>{% endfor %}
           </select>
-          <div class="checks">
-            <label><input type="checkbox" name="images" value="1" checked> 상세 이미지 · 사진</label>
-            <label><input type="checkbox" name="reviews" value="1" checked> 리뷰</label>
-          </div>
+          <input class="grow" type="search" name="keyword" placeholder="검색어 (예: 선크림)" aria-label="검색어">
+          <div class="opt"><label class="opt-label" for="limit">개수</label><input id="limit" type="number" name="limit" value="20" min="1" max="100" class="w-num"></div>
+          <button class="btn btn-primary" type="submit">검색</button>
+          <button class="btn" type="submit" name="ranking" value="1" title="올리브영 랭킹">올리브영 랭킹</button>
         </div>
-        <div class="row" style="margin-bottom:12px">
-          <label class="label" for="review_max">리뷰 최대</label>
-          <input id="review_max" type="number" name="review_max" value="300" min="1" max="5000" style="width:96px">
-          <label class="label" for="since">이 날짜 이후만</label>
-          <input id="since" type="text" name="since" placeholder="2026-01-01" style="width:120px">
-        </div>
-        <button class="btn-primary btn" type="submit">수집 시작</button>
-        <p class="hint">누르면 아래 작업 목록에 쌓이고 한 건씩 차례로 받아요. 창을 닫아도 계속 돌아요.</p>
+        <p class="hint">찾은 상품은 이름·가격만 DB에 담겨요. 상세 이미지·전성분·리뷰는 DB 화면에서 상품을 골라 "다시 수집"으로 받아요.</p>
       </form>
     </section>
 
     <section class="panel">
-      <div class="panel-head"><h2>검색해서 목록 담기</h2></div>
-      <form method="post" action="{{ u('/search') }}" class="row">
-        <select name="site" aria-label="사이트">
-          {% for s in sites %}<option value="{{ s }}">{{ site_names.get(s, s) }}</option>{% endfor %}
-        </select>
-        <input class="grow" type="search" name="keyword" placeholder="검색어 (예: 선크림)">
-        <input type="number" name="limit" value="20" min="1" max="100" style="width:72px" aria-label="개수">
-        <button class="btn" type="submit">검색</button>
-        <button class="btn" type="submit" name="ranking" value="1" title="올리브영 랭킹">랭킹</button>
-      </form>
-      <p class="hint">찾은 상품은 이름·가격만 DB에 담겨요. 상세 이미지·전성분·리뷰는 DB 화면에서 그 상품을 골라 "다시 수집"을 누르면 받아요.</p>
+      <div class="panel-head"><h2>최근 받은 상품</h2><a class="end small" href="{{ u('/products') }}">DB에서 모두 보기 →</a></div>
+      {% if recent %}
+      <div class="cards">
+        {% for it in recent %}
+        <a class="pcard" href="{{ u('/products/' ~ it.site ~ '/' ~ (it.product_id|urlencode)) }}">
+          {% if it.image_url %}<img src="{{ it.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="ph"></span>{% endif %}
+          <span class="pcard-body">
+            <span class="pcard-site">{{ site_names.get(it.site, it.site) }}{% if it.brand %} · {{ it.brand }}{% endif %}</span>
+            <span class="pcard-name">{{ it.name or it.product_id }}</span>
+            <span class="pcard-facts">
+              <span class="{{ 'yes' if it.has_detail_images else 'no' }}">상세</span>
+              <span class="{{ 'yes' if it.has_ingredients else 'no' }}">전성분</span>
+              <span class="{{ 'yes' if it.saved_reviews else 'no' }}">리뷰 {{ it.saved_reviews or 0 }}</span>
+            </span>
+          </span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty">아직 받은 상품이 없어요. 위에 주소를 넣고 수집을 시작해 보세요.</div>
+      {% endif %}
     </section>
   </div>
 
-  <div style="display:grid;gap:12px">
+  <div class="stack">
     <section class="panel">
       <div class="panel-head"><h2>작업</h2></div>
       <div data-jobs="net">{% set lane = 'net' %}{% include "_jobs.html" %}</div>
     </section>
     <section class="panel">
-      <div class="panel-head"><h2>사이트 상태</h2></div>
-      <div class="sites">
+      <div class="panel-head"><h2>사이트 상태</h2><span class="end faint small">오늘 요청 / 하루 한도</span></div>
+      <ul class="sites">
         {% for r in site_rows %}
-        <div class="site-row">
+        <li class="site-row">
           <span class="name">{{ r.name }}</span>
-          <span class="muted small mono">오늘 {{ r.today }}회{% if r.images_today %} · 이미지 {{ r.images_today }}회{% endif %}</span>
           {% if r.cooldown_until %}
             <span class="badge warn" title="{{ r.cooldown_reason }}">{{ r.cooldown_until }}까지 쉬는 중</span>
-            <form class="inline" method="post" action="{{ u('/cooldown/' ~ r.site ~ '/clear') }}" style="margin-left:auto">
-              <button class="btn btn-sm" type="submit">쉬기 풀기</button>
-            </form>
+            <form class="inline" method="post" action="{{ u('/cooldown/' ~ r.site ~ '/clear') }}"><button class="link-btn" type="submit">풀기</button></form>
           {% else %}
-            <span class="badge ok" style="margin-left:auto">정상</span>
+            <span class="meter" title="오늘 {{ r.today }}회{% if r.images_today %}, 이미지 {{ r.images_today }}회{% endif %}"><span style="width:{{ r.pct }}%"></span></span>
+            <span class="mono small count">{{ r.today }}<span class="faint"> / {{ r.cap }}</span></span>
           {% endif %}
-        </div>
+        </li>
         {% endfor %}
-      </div>
+      </ul>
       <p class="hint">사이트가 봇 확인 화면을 보이면 그 사이트만 몇 시간 쉬어요. 서둘러 풀면 다시 막힐 수 있어요.</p>
     </section>
   </div>

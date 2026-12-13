@@ -44,3 +44,18 @@
   }
   tick();
 })();
+
+// 수집 화면의 탭(주소로 수집 / 검색해서 담기)
+document.querySelectorAll("[data-tabs]").forEach(function (nav) {
+  nav.addEventListener("click", function (e) {
+    var a = e.target.closest("[data-tab]");
+    if (!a) return;
+    e.preventDefault();
+    nav.querySelectorAll("[data-tab]").forEach(function (x) {
+      var on = x === a;
+      x.classList.toggle("on", on);
+      var pane = document.getElementById(x.dataset.tab);
+      if (pane) pane.hidden = !on;
+    });
+  });
+});
