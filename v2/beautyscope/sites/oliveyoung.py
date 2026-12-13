@@ -60,7 +60,9 @@ DEFAULT_SEARCH_API: dict = {
 
 
 # 2026-12-13 사용자가 평소 크롬 개발자 도구에서 확인한 리뷰 목록 요청 (리뷰 탭에서 '최신순' 으로 보낸 것).
-# page 는 0 부터, sortType=DATETIME_DESC 가 최신순. beautyscope.json 의 oliveyoung.review_api 로 덮어쓸 수 있다.
+# sortType=DATETIME_DESC 가 최신순. 첫 요청은 page=0, 그다음부터는 page 대신 cursorId 를 보낸다
+# (스크롤 끝에 닿을 때마다 화면이 보내는 요청: cursorId 72507464 → 72507183 처럼 직전 묶음의 마지막 리뷰 쪽 번호).
+# beautyscope.json 의 oliveyoung.review_api 로 덮어쓸 수 있다.
 DEFAULT_REVIEW_API: dict = {
     "method": "POST",
     "url": "https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor",
@@ -71,10 +73,44 @@ DEFAULT_REVIEW_API: dict = {
     "referer": "https://www.oliveyoung.co.kr/",
     "body": {"goodsNumber": "{goods_no}", "page": "{page}", "size": "{size}",
              "sortType": "DATETIME_DESC", "reviewType": "ALL"},
+    "paging": "cursor",
+    "cursor_body": {"cursorId": "{cursor}", "cursorScore": None, "cursorCount": None},
     "first_page": 0,
     "page_size": 10,
     "max_pages": 50,
 }
+
+CURSOR_KEYS = ("nextCursorId", "nextCursor", "lastCursorId", "nextCursorValue")
+
+
+def _next_cursor(payload: Any, got: list, current: Any) -> Any:
+    """다음 묶음을 부를 커서 값. 응답에 next 커서가 있으면 그것, 없으면 받은 묶음의 마지막 리뷰 번호."""
+    def walk(o: Any, depth: int = 0):
+        if depth > 6:
+            return None
+        if isinstance(o, dict):
+            for k in CURSOR_KEYS:
+                v = o.get(k)
+                if isinstance(v, (int, str)) and str(v).isdigit():
+                    return int(v)
+                if isinstance(v, dict) and str(v.get("cursorId", "")).isdigit():
+                    return int(v["cursorId"])
+            for v in o.values():
+                if isinstance(v, (dict, list)):
+                    found = walk(v, depth + 1)
+                    if found is not None:
+                        return found
+        elif isinstance(o, list):
+            for v in o[:3]:
+                found = walk(v, depth + 1)
+                if found is not None:
+                    return found
+        return None
+
+    nxt = walk(payload)
+    if nxt is None and got and str(got[-1].review_id).isdigit():
+        nxt = int(got[-1].review_id)
+    return None if nxt is None or nxt == current else nxt
 
 
 def _int(s: Any) -> Optional[int]:
@@ -648,12 +684,18 @@ class OliveYoung(SiteAdapter):
         page = int(api.get("first_page", 1))
         size = int(api.get("page_size", 20))
         method = api.get("method", "GET").upper()
+        by_cursor = api.get("paging") == "cursor"
+        cursor: Any = None
         for _ in range(int(api.get("max_pages", 200))):
-            vals = {"goods_no": gid, "page": page, "size": size}
+            vals = {"goods_no": gid, "page": page, "size": size, "cursor": cursor}
             url = _fill(api["url"], vals)
+            body = _fill(api.get("body"), vals, True) if method != "GET" else None
+            if by_cursor and cursor is not None and isinstance(body, dict):
+                body.pop("page", None)
+                body.update(_fill(api.get("cursor_body") or {"cursorId": "{cursor}"}, vals, True))
             r = self.http.request(method, url, params=_fill(api.get("params"), vals),
                                   data=_fill(api.get("data"), vals) if method != "GET" and api.get("data") else None,
-                                  json_body=_fill(api.get("body"), vals, True) if method != "GET" else None,
+                                  json_body=body,
                                   headers=api.get("headers"),
                                   referer=api.get("referer") or self.product_url(gid) + "&tab=review",
                                   expect_html=False)
@@ -682,6 +724,13 @@ class OliveYoung(SiteAdapter):
                 break
             if len(got) < size:   # 마지막 페이지
                 break
+            if by_cursor:
+                nxt = _next_cursor(payload, got, cursor)
+                if nxt is None:
+                    log.warning("다음 리뷰 묶음을 부를 커서 값을 못 찾아 여기서 멈춰요.")
+                    self._save_list_response(r.text, "review_api_cursor")
+                    break
+                cursor = nxt
             page += 1
         return out[:max_reviews]
 

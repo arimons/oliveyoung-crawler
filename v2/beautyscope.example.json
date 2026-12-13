@@ -26,7 +26,13 @@
       "first_page": 0,
       "page_size": 10,
       "max_pages": 50,
-      "_메모": "기본값과 같은 예시예요. {goods_no}=상품번호, {page}=페이지 번호(0부터), {size}=한 번에 받을 개수. body 안에서 \"{page}\" 처럼 자리 하나뿐인 값은 숫자로 들어가요."
+      "_메모": "기본값과 같은 예시예요. {goods_no}=상품번호, {page}=첫 요청의 페이지 번호(0), {size}=한 번에 받을 개수, {cursor}=다음 묶음 위치 값. paging 이 cursor 면 두 번째 요청부터 page 를 빼고 cursor_body 를 붙여요.",
+      "paging": "cursor",
+      "cursor_body": {
+        "cursorId": "{cursor}",
+        "cursorScore": null,
+        "cursorCount": null
+      }
     },
     "_search_api": {
       "method": "POST",

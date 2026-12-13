@@ -300,8 +300,22 @@ class OliveYoungParseTests(unittest.TestCase):
         self.assertEqual((method, url), ("POST", "https://m.oliveyoung.co.kr/review/api/v2/reviews/cursor"))
         self.assertEqual(kw["json"], {"goodsNumber": "A000001004727", "page": 0, "size": 10,
                                       "sortType": "DATETIME_DESC", "reviewType": "ALL"})
-        self.assertEqual(sess.calls[1][2]["json"]["page"], 1)
+        # 두 번째부터는 page 대신 직전 묶음 마지막 리뷰 번호를 cursorId 로 (스크롤 끝에서 화면이 보내는 것과 같은 모양)
+        self.assertEqual(sess.calls[1][2]["json"], {"goodsNumber": "A000001004727", "size": 10, "sortType": "DATETIME_DESC",
+                                                    "reviewType": "ALL", "cursorId": 9, "cursorScore": None, "cursorCount": None})
         self.assertEqual(kw["headers"]["Referer"], "https://www.oliveyoung.co.kr/")
+
+    def test_review_cursor_from_response(self):
+        st = tmp_store()
+        def page(ids, nxt):
+            return json.dumps({"data": {"list": [{"reviewId": i, "content": f"리뷰 내용입니다 번호 {i} 좋아요",
+                                                   "createdDateTime": "2026-12-10", "reviewScore": 5} for i in ids],
+                                        "nextCursorId": nxt}})
+        sess = FakeSession([FakeResp(200, page(range(100, 110), 72507464)), FakeResp(200, page(range(110, 120), 72507183)),
+                            FakeResp(200, page(range(120, 125), None))])
+        oy = OliveYoung(Fetcher("oliveyoung", st, FetchSettings(**FAST), session=sess), st, allow_browser=False)
+        self.assertEqual(len(oy.reviews("A000001004727", max_reviews=40)), 25)
+        self.assertEqual([c[2]["json"].get("cursorId") for c in sess.calls], [None, 72507464, 72507183])
 
     def test_review_api_unreadable_response_is_saved(self):
         st = tmp_store()

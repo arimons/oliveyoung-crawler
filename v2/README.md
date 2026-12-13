@@ -98,7 +98,7 @@ python -m beautyscope reviews A000001004778 --since 2026-12-01
 
 ## 리뷰는 어디서 오나
 
-올리브영 리뷰는 페이지가 뜬 뒤 `m.oliveyoung.co.kr/review/api/v2/reviews/cursor` 라는 주소로 따로 받아 보여 줍니다 (2026-12-13 평소 크롬의 개발자 도구로 확인). `reviews` 는 처음부터 이 주소로 최신순 10개씩 받아서 브라우저가 필요 없어요.
+올리브영 리뷰는 페이지가 뜬 뒤 `m.oliveyoung.co.kr/review/api/v2/reviews/cursor` 라는 주소로 따로 받아 보여 줍니다 (2026-12-13 평소 크롬의 개발자 도구로 확인). `reviews` 는 처음부터 이 주소로 최신순 10개씩 받아서 브라우저가 필요 없어요. 화면은 스크롤 끝에 닿을 때마다 다음 10개를 부르는데, 이때 페이지 번호 대신 직전 묶음의 위치 값(cursorId)을 보내요. 수집기도 같은 방식으로 다음 묶음을 불러요.
 
 이 주소에서 리뷰를 하나도 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 주소나 보내는 값이 바뀌면 `beautyscope.json` 의 `oliveyoung.review_api` 로 덮어쓸 수 있고 (`beautyscope.example.json` 참고), `false` 로 두면 예전처럼 브라우저로 리뷰 탭을 열어 모아요. 주소를 다시 찾아야 하면 위의 '데이터 주소를 직접 찾는 방법'을 따라 하세요.
 
