@@ -44,7 +44,7 @@ class InternalEndpoint(unittest.TestCase):
                 {"role": "user", "content": [{"type": "text", "text": "hi"},
                                              {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAA"}}]}]
         reply = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "1~2개"}]}]}
-        out, sent = self.call("gpt-6.1-terra", reply, msgs)
+        out, sent = self.call("gpt-6.1-sol", reply, msgs)
         self.assertEqual(out, "1-2개")
         self.assertTrue(sent["url"].endswith("/openai/responses"))
         self.assertEqual(sent["auth"], "Bearer k")
@@ -53,6 +53,18 @@ class InternalEndpoint(unittest.TestCase):
         self.assertEqual(b["reasoning"], {"effort": "low"})
         self.assertEqual(b["max_output_tokens"], 100)
         self.assertEqual(b["input"][0]["content"][1], {"type": "input_image", "image_url": "data:image/jpeg;base64,AAA"})
+
+    def test_terra_uses_azure_deployment_chat(self):
+        msgs = [{"role": "system", "content": "sys"},
+                {"role": "user", "content": [{"type": "text", "text": "hi"},
+                                             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAA"}}]}]
+        out, sent = self.call("gpt-6.1-terra", {"choices": [{"message": {"content": "요약"}}]}, msgs)
+        self.assertEqual(out, "요약")
+        self.assertIn("/openai/deployments/gpt-6.1-terra/chat/completions?api-version=", sent["url"])
+        self.assertEqual(sent["body"]["messages"], msgs)
+        self.assertEqual(sent["body"]["max_completion_tokens"], 100)
+        self.assertEqual(sent["body"]["reasoning_effort"], "low")
+        self.assertNotIn("temperature", sent["body"])
 
     def test_gemini(self):
         msgs = [{"role": "user", "content": [{"type": "text", "text": "hi"},

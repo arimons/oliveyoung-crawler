@@ -3,7 +3,9 @@
 - OpenAI 호환 /v1/chat/completions 주소면 어디든 쓴다(사내 llama-server, OpenAI, 그 밖의 호환 서버).
   설정은 beautyscope.json 의 "ai" 칸이나 환경변수 BEAUTYSCOPE_AI_BASE_URL / _MODEL / _KEY.
 - "api": "internal" 이면 사내 AI Studio 엔드포인트로 보낸다. OpenAI 호환이 아니라서 모델 이름으로 길을 가른다.
-  gpt 계열은 {base_url}/openai/responses, gemini 계열은 {base_url}/v1beta/models/{model}:generateContent.
+  gpt-6.1-terra·gpt-6.2-sol 처럼 게이트웨이가 Azure 배포로 넘기는 모델(azure_models)은
+  {base_url}/openai/deployments/{model}/chat/completions?api-version=…(responses 로 부르면 400, Tiumate 코어 2026-12-10 확인),
+  나머지 gpt 계열은 {base_url}/openai/responses, gemini 계열은 {base_url}/v1beta/models/{model}:generateContent.
   주소·열쇠는 base_url_env / api_key_env 에 적은 환경변수에서 읽고, env_file 을 주면 그 파일에서 그 이름들만 읽는다.
 - 상세 이미지는 화면 순서대로 이어 붙인 긴 그림을 AI 가 글자를 읽을 수 있는 높이로 겹치게 잘라 보낸다.
   한 번에 보낼 장 수를 넘으면 묶음마다 '보이는 내용 옮겨 적기'를 먼저 하고, 마지막에 그 메모를 모아 정리한다.
@@ -97,6 +99,8 @@ class AIConfig:
     reasoning_effort: str = "low"    # internal gpt 계열에 보내는 reasoning.effort
     thinking_budget: int = 0         # internal gemini 계열 thinkingBudget
     verify_ssl: bool = True
+    azure_models: list = field(default_factory=lambda: ["gpt-6.1-terra", "gpt-6.2-sol"])
+    azure_api_version: str = "2025-04-01-preview"
 
     @property
     def ready(self) -> bool:
@@ -209,6 +213,16 @@ def _internal_chat(conf: AIConfig, messages: list[dict], max_tokens: int) -> str
     system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system" and isinstance(m.get("content"), str))
     turns = [m for m in messages if m.get("role") != "system"]
     model = conf.model.lower()
+    if model in {m.lower() for m in conf.azure_models}:
+        body = {"messages": messages, "max_completion_tokens": max_tokens}
+        if conf.reasoning_effort:
+            body["reasoning_effort"] = conf.reasoning_effort
+        data = _post_json(conf, f"{conf.base_url}/openai/deployments/{conf.model}/chat/completions"
+                                f"?api-version={conf.azure_api_version}", body)
+        try:
+            return data["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError) as e:
+            raise AIError(f"AI 응답 모양이 예상과 달라요: {str(data)[:200]}") from e
     if model.startswith("gpt"):
         items = []
         for m in turns:
