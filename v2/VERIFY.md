@@ -27,6 +27,23 @@
 - 상세 페이지는 새 디자인이라 HTML 만으로 가격을 못 읽을 수 있음 (그 경우 브라우저 대체가 동작)
 - 검색 카드 클래스 이름은 예전 레포 기준
 
+## 세포라·얼타·아마존 확인 (2026-12-13 추가, 아직 실제 사이트에서 안 돌려 봄)
+
+만든 세션에서는 세 사이트 모두 직접 요청이 네트워크 설정으로 막혀 있었어요(아마존은 클라우드 브라우저도 막힘). 그래서 세포라·얼타는 브라우저 화면, 아마존은 상품 페이지의 일반 구조를 보고 만들었고, 가짜 페이지 테스트만 통과했어요. 사이트마다 명령 사이 30초 이상 두고, 확인 화면이 나오면 멈춥니다.
+
+목표 상품
+- 세포라: https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935 (화면 기준 $59, 리뷰 322개, 사진 10장 + 영상 2개, 전성분 한 줄)
+- 아마존: https://www.amazon.com/IOPE-Stem-Clinical-Recovery-Serum/dp/B0GMRSG6YF
+- 얼타: 이 세럼은 얼타에 없음(세포라 'Only at Sephora'). 구조 확인용 https://www.ulta.com/p/pdrn-pink-peptide-serum-pimprod2053536?sku=2645357
+
+순서 (사이트마다, --db data/verify.db)
+1. probe --product "<주소>" : main, search, product 가 ok 인지
+2. product "<주소>" : 이름, 가격, 평점, 리뷰 수, 사진 수, 전성분 개수가 화면과 맞는지 (안 맞거나 비면 data/debug/ 파일)
+3. images "<주소>" --max-height 4000 : gallery/ 사진 수와 순서, 아마존은 이어 붙인 A+ 이미지
+4. reviews "<주소>" --max 40 : 최신순, 날짜·별점·본문. 열쇠 오류가 나면 메시지대로 beautyscope.json 에 적고 다시
+5. reviews 다시 : 새로 저장 0개
+6. export "<주소>" : 상품 JSON 과 전성분 CSV
+
 ## 진행 기록
 
 2026-12-12 맥(가정 네트워크)에서 probe --compare 결과

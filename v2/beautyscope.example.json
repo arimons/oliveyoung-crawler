@@ -57,5 +57,17 @@
         "Origin": "https://www.oliveyoung.co.kr"
       }
     }
+  },
+  "sephora": {
+    "_설명": "리뷰 서비스(Bazaarvoice) 공개 열쇠를 페이지에서 못 찾을 때만 bv_passkey 의 밑줄을 지우고 적어요. 크롬 개발자 도구 Network 의 reviews.json 요청 주소에 있는 passkey= 값.",
+    "_bv_passkey": ""
+  },
+  "ulta": {
+    "_설명": "리뷰 서비스(PowerReviews) 값을 페이지에서 못 찾을 때만 밑줄을 지우고 적어요. 개발자 도구 Network 의 display.powerreviews.com/m/<가게 번호>/… 요청에서 가게 번호와 apikey= 값.",
+    "_pr_merchant_id": "",
+    "_pr_api_key": ""
+  },
+  "amazon": {
+    "_설명": "설정할 것 없음. 리뷰는 상품 페이지에 보이는 것만 모아요(전체 목록은 아마존이 로그인을 요구)."
   }
 }

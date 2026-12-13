@@ -27,6 +27,9 @@ STRONG_MARKERS = (
     "challenge-platform/h/g/orchestrate",
     "/orchestrate/chl_page",
     "/orchestrate/managed",
+    "/errors/validatecaptcha",          # 아마존 'Robot Check' 화면
+    "enter the characters you see below",
+    "type the characters you see in this image",
 )
 # 제목(<title>)에 이 글자가 있으면 기다림/확인 화면으로 본다
 TITLE_MARKERS = (
@@ -34,6 +37,7 @@ TITLE_MARKERS = (
     "just a moment",
     "attention required",
     "access denied",
+    "robot check",              # 아마존
 )
 # 정상 페이지에도 (로그인 위젯 등으로) 들어 있을 수 있어서, 페이지가 작을 때만 차단으로 본다
 WEAK_MARKERS = (

@@ -120,6 +120,30 @@ python -m beautyscope reviews A000001004778 --since 2026-12-01
 
 이 주소에서 리뷰를 하나도 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 주소나 보내는 값이 바뀌면 `beautyscope.json` 의 `oliveyoung.review_api` 로 덮어쓸 수 있고 (`beautyscope.example.json` 참고), `false` 로 두면 예전처럼 브라우저로 리뷰 탭을 열어 모아요. 주소를 다시 찾아야 하면 위의 '데이터 주소를 직접 찾는 방법'을 따라 하세요.
 
+## 세포라·얼타·아마존 (2026-12-13 추가)
+
+상품 주소를 그대로 주면 주소의 사이트로 알아서 나뉘어요 (URL 분기, `--site` 생략 가능). 상품번호만 줄 때는 `--site sephora` 처럼 붙여요.
+
+```bash
+URL="https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935"
+python -m beautyscope --no-browser product "$URL"     # 상품 정보 + 사진 주소 + 전성분
+python -m beautyscope --no-browser images "$URL"      # 사진(gallery/) + 상세 이미지(이어 붙임)
+python -m beautyscope --no-browser reviews "$URL" --max 100
+python -m beautyscope --no-browser export "$URL"
+```
+
+| 사이트 | 사진 | 상세 설명 이미지 | 전성분 | 리뷰 |
+|---|---|---|---|---|
+| 세포라 | 상품 사진 전부(가장 큰 크기) | 없음(글로 된 설명) | Ingredients 칸 (핵심 성분 설명은 따로) | Bazaarvoice, 최신순 전체 |
+| 얼타 | 상품 사진 전부 | 없음(글로 된 설명) | Ingredients 칸 | PowerReviews, 최신순 전체 |
+| 아마존 | 상품 사진 전부(hiRes) | A+ 이미지('From the brand', 'Product description'), 이어 붙임 | Important information 의 Ingredients | 상품 페이지에 보이는 것만 (전체 목록은 로그인 필요라 안 감) |
+
+- 상품 사진은 `images/<사이트>/<상품번호>/gallery/` 에 한 장씩, 상세 설명 이미지는 올리브영처럼 `pieces/` 에 받고 이어 붙여요.
+- 전성분 칸에 핵심 성분 설명 줄(예: "-PDRN: …")이 섞여 있으면 전성분은 `ingredients`, 설명 줄은 `extra.ingredient_highlights` 로 나눠요.
+- 리뷰 서비스의 공개 열쇠는 페이지에서 찾아요. 못 찾으면 오류 메시지가 개발자 도구에서 값을 찾는 방법을 알려 주니 `beautyscope.json` 의 `sephora.bv_passkey` / `ulta.pr_merchant_id`, `ulta.pr_api_key` 에 적어요.
+- 이름을 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 그 파일로 읽는 규칙을 고칩니다.
+- 아마존 'Robot Check' 화면도 다른 확인 화면처럼 풀지 않고 멈춰요.
+
 ## 3단계: 분석용으로 꺼내기
 
 ```bash
@@ -141,7 +165,7 @@ python -m unittest discover -s tests -t .
 
 ## 새 사이트 추가하기
 
-`beautyscope/sites/` 에 파일을 하나 만들고 `SiteAdapter` 를 상속해서 `parse_id`, `search`, `product`, `reviews` 네 가지를 채운 뒤, `beautyscope/sites/__init__.py` 의 `ADAPTERS` 에 등록하면 `--site 이름` 으로 같은 명령을 모두 쓸 수 있어요.
+`beautyscope/sites/` 에 파일을 하나 만들고 `SiteAdapter` 를 상속해서 `parse_id`, `search`, `product`, `reviews` 네 가지를 채운 뒤, `beautyscope/sites/__init__.py` 의 `ADAPTERS` 에 등록하면 `--site 이름` 으로 같은 명령을 모두 쓸 수 있어요. 클래스에 `hosts = ("사이트.com",)` 를 적으면 상품 주소만으로도 그 사이트로 나뉘어요.
 
 ## 사용 전 확인할 것
 

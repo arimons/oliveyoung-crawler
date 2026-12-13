@@ -357,6 +357,8 @@ def page_options(html: str, gid: str) -> tuple[list[dict], Optional[bool]]:
 class OliveYoung(SiteAdapter):
     site = "oliveyoung"
     base_url = "https://www.oliveyoung.co.kr"
+    hosts = ("oliveyoung.co.kr",)
+    home_path = "/store/main/main.do"
 
     # ── 주소 ──────────────────────────────────────────
     def parse_id(self, url_or_id: str) -> str:

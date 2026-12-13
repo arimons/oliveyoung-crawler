@@ -1,0 +1,310 @@
+"""아마존(미국) 어댑터.
+
+확인된 사실
+- 목표 상품: https://www.amazon.com/IOPE-Stem-Clinical-Recovery-Serum/dp/B0GMRSG6YF
+  ("IOPE XMD Stem III Clinical Recovery Serum, 1.01 fl. oz.", 2026-12-13 웹 검색). 상품 번호는 /dp/ 뒤 10글자(ASIN).
+- 이 세션의 클라우드 브라우저는 amazon.com 을 열 수 없어서 화면 구조는 아마존 상품 페이지의 오래된 공통 구조
+  (#productTitle, #landingImage, 'colorImages', #aplus, #important-information, data-hook="review")를 따랐다.
+  맥에서 처음 돌릴 때 이름이 비면 응답을 data/debug/ 에 저장하니 그 파일로 고친다.
+
+수집 범위
+- 사진: 상품 갤러리 큰 사진(hiRes) → extra["gallery_images"].
+- 상세 설명 이미지: 'From the brand' / 'Product description' 의 A+ 이미지 → detail_images (올리브영처럼 이어 붙임).
+- 전성분: 'Important information' 의 Ingredients 칸.
+- 리뷰: 상품 페이지에 나오는 리뷰만(보통 8-10개). 아마존은 전체 리뷰 목록을 로그인해야 보여 주므로
+  이 프로그램은 거기까지 가지 않는다.
+- 'Robot Check' 화면이 나오면 풀지 않고 멈춘다(blocking.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+from datetime import datetime
+from typing import Optional
+from urllib.parse import quote
+
+from bs4 import BeautifulSoup
+
+from ..models import Product, Review
+from .base import SiteAdapter
+from .common import dedupe, keep_newer, price_value, save_debug, split_inci, to_int
+
+log = logging.getLogger("beautyscope.amazon")
+
+ASIN_RE = re.compile(r"(?:/dp/|/gp/product/|/gp/aw/d/|/product-reviews/|asin=)([A-Z0-9]{10})(?=$|[/?&#])", re.I)
+BARE_RE = re.compile(r"^(?=.*\d)[A-Z0-9]{10}$", re.I)
+HIRES_RE = re.compile(r'"hiRes"\s*:\s*"(https://[^"]+)"')
+LARGE_RE = re.compile(r'"large"\s*:\s*"(https://[^"]+)"')
+PIXEL = ("grey-pixel", "transparent-pixel", "pixel.gif", "spacer", "1x1")
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").replace("‎", "").replace("‏", "")).strip()
+
+
+class Amazon(SiteAdapter):
+    site = "amazon"
+    base_url = "https://www.amazon.com"
+    hosts = ("amazon.com",)
+
+    def parse_id(self, url_or_id: str) -> str:
+        s = url_or_id.strip()
+        if BARE_RE.match(s):
+            return s.upper()
+        m = ASIN_RE.search(s)
+        if m:
+            return m.group(1).upper()
+        raise ValueError(f"아마존 상품번호(ASIN, /dp/ 뒤 10글자)를 찾을 수 없어요: {url_or_id}")
+
+    def product_url(self, asin: str) -> str:
+        return f"{self.base_url}/dp/{asin}"
+
+    def _get(self, url: str):
+        return self.http.get(url, referer=self.base_url + "/",
+                             headers={"Accept-Language": "en-US,en;q=0.9"})
+
+    # ── 검색 ─────────────────────────────────────────
+    def search(self, keyword: str, limit: int = 20) -> list[Product]:
+        r = self._get(f"{self.base_url}/s?k={quote(keyword)}")
+        soup = BeautifulSoup(r.text, "html.parser")
+        out = []
+        for card in soup.select('div[data-component-type="s-search-result"][data-asin]'):
+            asin = card.get("data-asin")
+            if not asin:
+                continue
+            h2 = card.find("h2")
+            price = card.select_one(".a-price .a-offscreen")
+            img = card.select_one("img.s-image")
+            stars = card.select_one("i[class*=a-star] .a-icon-alt, span.a-icon-alt")
+            out.append(Product(site=self.site, product_id=asin, url=self.product_url(asin), currency="USD",
+                               name=_clean(h2.get_text(" ")) if h2 else "",
+                               price=price_value(price.get_text()) if price else None,
+                               rating=_stars(stars.get_text()) if stars else None,
+                               image_url=img.get("src", "") if img else ""))
+            if len(out) >= limit:
+                break
+        if not out:
+            save_debug(self.site, "search", r.text)
+        return out
+
+    # ── 상품 ─────────────────────────────────────────
+    def product(self, product_id: str, details: bool = True) -> Product:
+        asin = self.parse_id(product_id)
+        r = self._get(self.product_url(asin))
+        p = self.parse_product(asin, r.text)
+        if not p.name:
+            save_debug(self.site, "product", r.text)
+        self._page = (asin, r.text)
+        return p
+
+    def parse_product(self, asin: str, html: str) -> Product:
+        soup = BeautifulSoup(html, "html.parser")
+        p = Product(site=self.site, product_id=asin, url=self.product_url(asin), currency="USD")
+        t = soup.select_one("#productTitle")
+        p.name = _clean(t.get_text()) if t else ""
+        by = soup.select_one("#bylineInfo")
+        if by:
+            p.brand = re.sub(r"^(Visit the |Brand:\s*)|( Store)$", "", _clean(by.get_text())).strip()
+        price = soup.select_one("#corePrice_feature_div .a-offscreen, #corePriceDisplay_desktop_feature_div .a-offscreen,"
+                                " .a-price.priceToPay .a-offscreen, #priceblock_ourprice, .a-price .a-offscreen")
+        p.price = price_value(price.get_text()) if price else None
+        lp = soup.select_one(".basisPrice .a-offscreen, .a-price.a-text-price[data-a-strike] .a-offscreen")
+        p.list_price = price_value(lp.get_text()) if lp else None
+        rt = soup.select_one("#acrPopover")
+        p.rating = _stars(rt.get("title", "") or rt.get_text(" ")) if rt else None
+        rc = soup.select_one("#acrCustomerReviewText")
+        p.review_count = to_int(re.sub(r"[^\d,]", "", rc.get_text())) if rc else None
+        crumbs = soup.select("#wayfinding-breadcrumbs_feature_div a")
+        p.category = " > ".join(_clean(a.get_text()) for a in crumbs)
+
+        gallery = self.gallery_images(html, soup)
+        p.image_url = gallery[0] if gallery else ""
+        p.detail_images = self.aplus_images(soup)
+
+        info = self._important_info(soup)
+        bullets = [_clean(li.get_text(" ")) for li in soup.select("#feature-bullets li, #featurebullets_feature_div li")]
+        bullets = [b for b in bullets if b and not b.lower().startswith("make sure this fits")]
+        desc = soup.select_one("#productDescription")
+        facts = self._details(soup)
+        ing_raw = info.get("Ingredients") or facts.get("Ingredients", "")
+        inci, highlights = split_inci(ing_raw)
+        p.ingredients = inci
+        if highlights:
+            p.extra["ingredient_highlights"] = highlights
+        items = {"About this item": "\n".join(bullets), "Product description": _clean(desc.get_text(" ")) if desc else ""}
+        items.update({k: v for k, v in info.items()})
+        items.update({k: v for k, v in facts.items() if k not in items})
+        p.notice = [{"title": "Amazon product details", "items": {k: v for k, v in items.items() if v}}]
+        summary = soup.select_one('[data-hook="cr-product-insights-summary"], #product-summary')
+        p.extra.update({"asin": asin, "gallery_images": gallery,
+                        "customers_say": _clean(summary.get_text(" ")) if summary else "",
+                        "on_page_reviews": len(soup.select('[data-hook="review"]'))})
+        return p
+
+    @staticmethod
+    def gallery_images(html: str, soup: BeautifulSoup) -> list[str]:
+        """갤러리 큰 사진. 'colorImages' 의 initial 목록이 이 상품(현재 옵션) 사진이다."""
+        block = html
+        m = re.search(r"'colorImages'\s*:\s*\{\s*'initial'\s*:\s*(\[.*?\])\s*\}", html, re.S)
+        if m:
+            block = m.group(1)
+            try:
+                items = json.loads(block)
+                urls = [it.get("hiRes") or it.get("large") for it in items if isinstance(it, dict)]
+                urls = [u for u in urls if u]
+                if urls:
+                    return dedupe(urls)
+            except ValueError:
+                pass
+        urls = HIRES_RE.findall(block) or LARGE_RE.findall(block)
+        if not urls:
+            img = soup.select_one("#landingImage, #imgBlkFront")
+            if img is not None:
+                dyn = img.get("data-a-dynamic-image")
+                if dyn:
+                    try:
+                        sizes = json.loads(dyn)
+                        urls = [max(sizes, key=lambda u: sizes[u][0] * sizes[u][1])]
+                    except (ValueError, TypeError, IndexError):
+                        pass
+                urls = urls or [img.get("data-old-hires") or img.get("src") or ""]
+        return dedupe(u for u in urls if u)
+
+    @staticmethod
+    def aplus_images(soup: BeautifulSoup) -> list[str]:
+        """'From the brand' 와 'Product description' 의 A+ 이미지 (화면 순서). 화면이 늦게 불러오는 이미지는 data-src."""
+        out = []
+        for box in soup.select("#aplusBrandStory_feature_div, #aplus_feature_div, #aplus, .aplus-v2"):
+            for img in box.find_all("img"):
+                u = img.get("data-src") or img.get("data-a-hires") or img.get("src") or ""
+                if u.startswith("//"):
+                    u = "https:" + u
+                if not u.startswith("http") or any(x in u for x in PIXEL):
+                    continue
+                out.append(u)
+        return dedupe(out)
+
+    @staticmethod
+    def _important_info(soup: BeautifulSoup) -> dict:
+        """'Important information' 칸: Ingredients / Directions / Safety Information / Legal Disclaimer."""
+        box = soup.select_one("#important-information")
+        out = {}
+        if not box:
+            return out
+        for h in box.find_all(["h4", "h3", "h5"]):
+            title = _clean(h.get_text())
+            parts = []
+            for sib in h.find_next_siblings():
+                if sib.name in ("h4", "h3", "h5"):
+                    break
+                parts.append(sib.get_text("\n", strip=True))
+            text = "\n".join(x for x in parts if x).strip()
+            if text:
+                out[title] = text
+        if not out:          # 구조가 다를 때: 'Ingredients' 다음 글자
+            txt = box.get_text("\n", strip=True)
+            m = re.search(r"Ingredients\s*\n(.+?)(?:\n(?:Directions|Safety Information|Legal Disclaimer)\b|$)", txt, re.S)
+            if m:
+                out["Ingredients"] = m.group(1).strip()
+        return out
+
+    @staticmethod
+    def _details(soup: BeautifulSoup) -> dict:
+        """상단 표(Brand, Item Form …)와 'Product details' 목록."""
+        out = {}
+        for tr in soup.select("#productOverview_feature_div tr, #productDetails_techSpec_section_1 tr,"
+                              " #productDetails_detailBullets_sections1 tr"):
+            cells = tr.find_all(["th", "td"])
+            if len(cells) >= 2:
+                k, v = _clean(cells[0].get_text(" ")), _clean(cells[-1].get_text(" "))
+                if k and v:
+                    out.setdefault(k, v)
+        for li in soup.select("#detailBullets_feature_div li"):
+            spans = li.select("span.a-text-bold")
+            if spans:
+                k = _clean(spans[0].get_text()).rstrip(" :").strip()
+                v = _clean(li.get_text(" ")).split(":", 1)[-1].strip()
+                if k and v and "Customer Reviews" not in k:
+                    out.setdefault(k, v)
+        return out
+
+    # ── 리뷰 (상품 페이지에 나온 것만) ────────────────────
+    def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
+                known_ids: Optional[set] = None) -> list[Review]:
+        asin = self.parse_id(product_id)
+        page = getattr(self, "_page", None)
+        html = page[1] if page and page[0] == asin else self._get(self.product_url(asin)).text
+        batch = self.parse_reviews(asin, html)
+        if not batch:
+            save_debug(self.site, "reviews", html)
+        log.info("아마존은 전체 리뷰 목록을 로그인해야 보여 줘서 상품 페이지에 나온 리뷰 %d개만 모았어요.", len(batch))
+        batch.sort(key=lambda r: r.date or "", reverse=True)
+        keep, _ = keep_newer(batch, since, None)
+        if known_ids:       # 페이지 리뷰는 최신순이 아니라서 이미 있는 것만 뺀다
+            keep = [r for r in keep if r.review_id not in known_ids]
+        return keep[:max_reviews]
+
+    def parse_reviews(self, asin: str, html: str) -> list[Review]:
+        soup = BeautifulSoup(html, "html.parser")
+        out = []
+        for d in soup.select('[data-hook="review"]'):
+            title_el = d.select_one('[data-hook="review-title"]')
+            title = _clean(title_el.get_text(" ")) if title_el else ""
+            star_el = d.select_one('[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"], i[class*=a-star]')
+            rating = _stars(star_el.get_text(" ")) if star_el else None
+            if title and rating is not None:            # 제목 앞에 붙는 "5.0 out of 5 stars" 떼기
+                title = re.sub(r"^\d(?:\.\d)? out of 5 stars\s*", "", title)
+            body_el = d.select_one('[data-hook="review-body"]')
+            body = body_el.get_text("\n", strip=True) if body_el else ""
+            body = re.sub(r"\n?Read more$", "", body).strip()
+            text = f"{title}\n{body}".strip() if title else body
+            if not text:
+                continue
+            date_el = d.select_one('[data-hook="review-date"]')
+            date_txt = _clean(date_el.get_text()) if date_el else ""
+            name_el = d.select_one(".a-profile-name")
+            opt_el = d.select_one('[data-hook="format-strip"], [data-hook="format-strip-linkless"]')
+            help_el = d.select_one('[data-hook="helpful-vote-statement"]')
+            imgs = [i.get("data-src") or i.get("src") for i in d.select("img.review-image-tile, .review-image-tile-section img")]
+            rid = d.get("id") or hashlib.md5(text.encode()).hexdigest()[:16]
+            out.append(Review(
+                site=self.site, product_id=asin, review_id=rid, text=text, date=_amazon_date(date_txt),
+                rating=rating, author=_clean(name_el.get_text()) if name_el else "",
+                option=_clean(opt_el.get_text(" ")) if opt_el else "",
+                helpful=_helpful(help_el.get_text()) if help_el else None,
+                raw=json.dumps({"date_text": date_txt, "verified": bool(d.select_one('[data-hook="avp-badge"]')),
+                                "images": [u for u in imgs if u]}, ensure_ascii=False),
+            ))
+        return out
+
+
+def _stars(s: str) -> Optional[float]:
+    m = re.search(r"(\d(?:\.\d)?)\s*out of\s*5", s or "")
+    return float(m.group(1)) if m else None
+
+
+def _amazon_date(s: str) -> str:
+    """'Reviewed in the United States on March 3, 2026' → 2026-03-03"""
+    m = re.search(r"([A-Z][a-z]+ \d{1,2}, \d{4})", s or "")
+    if m:
+        try:
+            return datetime.strptime(m.group(1), "%B %d, %Y").strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    m = re.search(r"(\d{1,2} [A-Z][a-z]+ \d{4})", s or "")
+    if m:
+        try:
+            return datetime.strptime(m.group(1), "%d %B %Y").strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return ""
+
+
+def _helpful(s: str) -> Optional[int]:
+    s = (s or "").strip().lower()
+    if s.startswith("one person"):
+        return 1
+    m = re.search(r"([\d,]+)", s)
+    return int(m.group(1).replace(",", "")) if m else None

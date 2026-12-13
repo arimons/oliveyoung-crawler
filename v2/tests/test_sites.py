@@ -1,0 +1,288 @@
+"""세포라·얼타·아마존 어댑터 테스트 (가짜 페이지, 인터넷 없이). 실행: python -m unittest -v
+
+가짜 페이지는 2026-12-13 클라우드 브라우저로 본 세포라·얼타 화면 내용과 아마존 상품 페이지의 공통 구조를 줄여 만든 것.
+실제 사이트 응답 확인은 맥에서 한다 (VERIFY.md).
+"""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("BEAUTYSCOPE_DATA", tempfile.mkdtemp())
+
+from beautyscope.blocking import looks_like_challenge
+from beautyscope.cli import build_parser
+from beautyscope.sites import ADAPTERS, site_for_url
+from beautyscope.sites.amazon import Amazon, _amazon_date, _helpful
+from beautyscope.sites.common import bazaarvoice_reviews, keep_newer, powerreviews_reviews, split_inci
+from beautyscope.sites.sephora import Sephora
+from beautyscope.sites.ulta import Ulta
+
+INCI = ("Water/Aqua/Eau, Butylene Glycol, Glycerin, Dipropylene Glycol, Niacinamide, Betaine, "
+        "Sodium DNA, Sodium Hyaluronate, Allantoin, Acetyl Tetrapeptide-11, Tocopherol.")
+ING_TEXT = "-PDRN: supports skin recovery.\n-Micro-Molecular Hyaluronic Acid: hydrates.\n-Allanto Complex: soothes.\n" + INCI
+
+
+def bare(cls):
+    """요청 없이 파싱만 시험하려고 Fetcher 없이 만든다."""
+    obj = cls.__new__(cls)
+    obj.http, obj.store, obj.config, obj.allow_browser = None, None, {}, False
+    return obj
+
+
+class UrlRoutingTest(unittest.TestCase):
+    def test_site_for_url(self):
+        self.assertEqual(site_for_url("https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935"), "sephora")
+        self.assertEqual(site_for_url("https://www.ulta.com/p/pdrn-pink-peptide-serum-pimprod2053536?sku=2645357"), "ulta")
+        self.assertEqual(site_for_url("https://www.amazon.com/IOPE-Stem-Clinical-Recovery-Serum/dp/B0GMRSG6YF"), "amazon")
+        self.assertEqual(site_for_url("https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=A000000184228"), "oliveyoung")
+        self.assertIsNone(site_for_url("A000000184228"))
+        self.assertIsNone(site_for_url("https://evil-sephora.com.example.net/x"))
+        self.assertEqual(set(ADAPTERS), {"oliveyoung", "sephora", "ulta", "amazon"})
+
+    def test_parse_ids(self):
+        self.assertEqual(bare(Sephora).parse_id("https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935"), "P521628")
+        self.assertEqual(Sephora.sku_from("https://www.sephora.com/product/x-P521628?skuId=2966935"), "2966935")
+        self.assertEqual(bare(Ulta).parse_id("https://www.ulta.com/p/delikate-recovery-serum-pimprod2015716?sku=2566768"), "pimprod2015716")
+        self.assertEqual(bare(Ulta).parse_id("https://www.ulta.com/p/old-xlsImpprod18731233?sku=1"), "xlsImpprod18731233")
+        self.assertEqual(bare(Amazon).parse_id("https://www.amazon.com/IOPE-Stem/dp/B0GMRSG6YF?th=1"), "B0GMRSG6YF")
+        self.assertEqual(bare(Amazon).parse_id("b0gmrsg6yf"), "B0GMRSG6YF")
+        with self.assertRaises(ValueError):
+            bare(Amazon).parse_id("https://www.amazon.com/s?k=iope")
+
+    def test_cli_url_picks_site(self):
+        from beautyscope import cli
+        seen = {}
+        args = build_parser().parse_args(["product", "https://www.amazon.com/dp/B0GMRSG6YF"])
+        args.func = lambda a: seen.setdefault("site", a.site) and 0
+        orig = cli.build_parser
+        try:
+            cli.build_parser = lambda: type("P", (), {"parse_args": lambda self, argv=None: args})()
+            cli.main([])
+        finally:
+            cli.build_parser = orig
+        self.assertEqual(seen["site"], "amazon")
+
+
+class CommonTest(unittest.TestCase):
+    def test_split_inci(self):
+        inci, notes = split_inci(ING_TEXT)
+        self.assertEqual(inci, INCI)
+        self.assertEqual(len(notes), 3)
+        self.assertTrue(notes[0].startswith("-PDRN"))
+
+    def test_bazaarvoice(self):
+        payload = {"TotalResults": 2, "Results": [
+            {"Id": "111", "Title": "Love it", "ReviewText": "Skin feels calm.", "Rating": 5,
+             "SubmissionTime": "2026-11-30T10:00:00.000+00:00", "UserNickname": "amy",
+             "ContextDataValues": {"skinType": {"Value": "dry", "ValueLabel": "Dry"}},
+             "Photos": [{"Sizes": {"large": {"Url": "https://photos/1.jpg"}}}], "TotalPositiveFeedbackCount": 3},
+            {"Id": "110", "ReviewText": "ok", "Rating": 3, "SubmissionTime": "2026-10-01T10:00:00.000+00:00"}]}
+        revs = bazaarvoice_reviews("sephora", "P521628", payload)
+        self.assertEqual([r.review_id for r in revs], ["111", "110"])
+        self.assertEqual(revs[0].date, "2026-11-30")
+        self.assertEqual(revs[0].text, "Love it\nSkin feels calm.")
+        self.assertIn("skinType=Dry", revs[0].skin_info)
+        self.assertEqual(json.loads(revs[0].raw)["Photos"], ["https://photos/1.jpg"])
+        kept, reached = keep_newer(revs, None, {"110"})
+        self.assertEqual(([r.review_id for r in kept], reached), (["111"], True))
+
+    def test_powerreviews(self):
+        payload = {"results": [{"rollup": {"average_rating": 4.8, "review_count": 473}, "reviews": [
+            {"review_id": 9, "details": {"headline": "Great", "comments": "Glowy", "nickname": "jo",
+                                         "created_date": 1764500000000,
+                                         "properties": [{"key": "skin_type", "label": "Skin Type", "value": ["Oily"]}]},
+             "metrics": {"rating": 5, "helpful_votes": 2}}]}]}
+        revs = powerreviews_reviews("ulta", "pimprod2015716", payload)
+        self.assertEqual(len(revs), 1)
+        self.assertEqual(revs[0].review_id, "9")
+        self.assertEqual(revs[0].rating, 5.0)
+        self.assertRegex(revs[0].date, r"^2025-11-30$")
+        self.assertIn("Skin Type=Oily", revs[0].skin_info)
+
+    def test_amazon_robot_check_is_blocked(self):
+        page = "<html><head><title>Robot Check</title></head><body>Enter the characters you see below" \
+               "<form action='/errors/validateCaptcha'></form></body></html>"
+        self.assertIsNotNone(looks_like_challenge(200, page))
+
+
+SEPHORA_HTML = """<html><head>
+<script id="linkStore" type="text/json" data-comp="PageJSON">%s</script>
+</head><body><nav aria-label="Breadcrumb"><a>Skincare</a><a>Treatments</a><a>Face Serums</a></nav>
+<img src="https://www.sephora.com/productimages/sku/s2966935-main-zoom.jpg?imwidth=315">
+</body></html>""" % json.dumps({"page": {"product": {
+    "productId": "P521628", "rating": 4.6, "reviews": 322,
+    "productDetails": {"displayName": "XMD Stem III Clinical Recovery Serum with PDRN H.A. Complex",
+                       "brand": {"displayName": "IOPE"}, "longDescription": "<p>A recovery serum.</p>",
+                       "suggestedUsage": "Apply after toner."},
+    "parentCategory": {"displayName": "Face Serums", "parentCategory": {"displayName": "Treatments",
+                       "parentCategory": {"displayName": "Skincare"}}},
+    "currentSku": {"skuId": "2966935", "listPrice": "$59.00", "size": "1.01 oz/ 30 mL",
+                   "ingredientDesc": ING_TEXT.replace("\n", "<br>"),
+                   "skuImages": {"imageUrl": "/productimages/sku/s2966935-main-zoom.jpg"},
+                   "alternateImages": [{"imageUrl": "/productimages/sku/s2966935-av-01-zoom.jpg"},
+                                       {"imageUrl": "/productimages/sku/s2966935-av-02-zoom.jpg"}]}}}})
+
+
+class SephoraTest(unittest.TestCase):
+    def test_product(self):
+        p = bare(Sephora).parse_product("P521628", SEPHORA_HTML, "2966935")
+        self.assertEqual(p.brand, "IOPE")
+        self.assertTrue(p.name.startswith("XMD Stem III"))
+        self.assertEqual((p.price, p.review_count, p.rating), (59, 322, 4.6))
+        self.assertEqual(p.category, "Skincare > Treatments > Face Serums")
+        self.assertEqual(p.ingredients, INCI)
+        self.assertEqual(len(p.extra["ingredient_highlights"]), 3)
+        self.assertEqual(p.extra["gallery_images"], [
+            "https://www.sephora.com/productimages/sku/s2966935-main-zoom.jpg",
+            "https://www.sephora.com/productimages/sku/s2966935-av-01-zoom.jpg",
+            "https://www.sephora.com/productimages/sku/s2966935-av-02-zoom.jpg"])
+        self.assertEqual(p.notice[0]["items"]["Item"], "2966935")
+
+    def test_gallery_from_plain_html(self):
+        html = ('<img src="/productimages/sku/s2966935-av-02-zoom.jpg"><img src="/productimages/sku/s2966935-main-zoom.jpg">'
+                '<img src="/productimages/sku/s2966935-av-01-zoom.jpg"><img src="/productimages/sku/s1111111-main-zoom.jpg">')
+        urls = bare(Sephora).gallery_images(html, "2966935", {})
+        self.assertEqual([u.rsplit("/", 1)[1] for u in urls],
+                         ["s2966935-main-zoom.jpg", "s2966935-av-01-zoom.jpg", "s2966935-av-02-zoom.jpg"])
+
+
+ULTA_HTML = """<html><head><script type="application/ld+json">%s</script></head><body>
+<nav aria-label="breadcrumbs"><a>Home</a><a>Skin Care</a><a>Treatment &amp; Serums</a></nav>
+<h1><a>Kate Somerville</a><span>DeliKate Recovery Serum</span></h1>
+<h2>Summary</h2><p>Calms redness.</p>
+<details><summary><h3>Details</h3></summary><div>A serum that soothes stressed skin fast.</div></details>
+<details><summary><h3>How To Use</h3></summary><div>Apply twice daily to clean skin.</div></details>
+<details><summary><h3>Ingredients</h3></summary><div>%s</div></details>
+<img src="https://media.ulta.com/i/ulta/2566768?w=720"><img src="https://media.ulta.com/i/ulta/2566768_alt01?w=720">
+<img src="https://media.ulta.com/i/ulta/9999999?w=200">
+<script>window.prConfig={"merchantId":"123456","apiKey":"11111111-2222-3333-4444-555555555555"}</script>
+</body></html>""" % (json.dumps({"@type": "Product", "name": "DeliKate Recovery Serum", "sku": "2566768",
+                                  "brand": {"name": "Kate Somerville"},
+                                  "offers": {"price": "99.00", "priceCurrency": "USD"},
+                                  "aggregateRating": {"ratingValue": "4.8", "reviewCount": "473"}}), INCI)
+
+
+class UltaTest(unittest.TestCase):
+    def test_product(self):
+        u = bare(Ulta)
+        p = u.parse_product("pimprod2015716", ULTA_HTML, "2566768")
+        self.assertEqual((p.brand, p.name, p.price, p.rating, p.review_count),
+                         ("Kate Somerville", "DeliKate Recovery Serum", 99, 4.8, 473))
+        self.assertEqual(p.category, "Skin Care > Treatment & Serums")
+        self.assertEqual(p.ingredients, INCI)
+        items = p.notice[0]["items"]
+        self.assertIn("soothes", items["Details"])
+        self.assertIn("twice daily", items["How To Use"])
+        self.assertEqual([g.split("?")[0].rsplit("/", 1)[1] for g in p.extra["gallery_images"]], ["2566768", "2566768_alt01"])
+
+    def test_review_keys_from_page(self):
+        u = bare(Ulta)
+        u._page_html = ULTA_HTML
+        self.assertEqual(u._review_keys("pimprod2015716", "pimprod2015716"),
+                         ("11111111-2222-3333-4444-555555555555", "123456"))
+
+    def test_review_keys_missing(self):
+        u = bare(Ulta)
+        u._page_html = "<html></html>"
+        with self.assertRaises(RuntimeError):
+            u._review_keys("pimprod2015716", "pimprod2015716")
+
+
+AMAZON_HTML = """<html><head><title>Amazon.com : IOPE XMD Stem III</title></head><body>
+<div id="wayfinding-breadcrumbs_feature_div"><a>Beauty &amp; Personal Care</a><a>Skin Care</a><a>Serums</a></div>
+<span id="productTitle">  IOPE XMD Stem III Clinical Recovery Serum, 1.01 fl. oz. </span>
+<a id="bylineInfo">Visit the IOPE Store</a>
+<div id="corePrice_feature_div"><span class="a-price"><span class="a-offscreen">$59.00</span></span></div>
+<span id="acrPopover" title="4.6 out of 5 stars"></span><span id="acrCustomerReviewText">1,234 ratings</span>
+<img id="landingImage" src="https://m.media-amazon.com/images/I/main._AC_SX466_.jpg">
+<script>var data = {'colorImages': { 'initial': [{"hiRes":"https://m.media-amazon.com/images/I/A1._AC_SL1500_.jpg","large":"https://m.media-amazon.com/images/I/A1._AC_.jpg"},{"hiRes":null,"large":"https://m.media-amazon.com/images/I/A2._AC_.jpg"}]},
+'colorToAsin': {}};</script>
+<div id="feature-bullets"><ul><li>PDRN and hyaluronic acid recovery serum</li><li>Make sure this fits by entering your model number.</li></ul></div>
+<div id="aplus_feature_div"><div class="aplus-v2"><img src="https://m.media-amazon.com/images/G/01/x-locale/common/grey-pixel.gif" data-src="https://m.media-amazon.com/images/S/aplus-media/a1.jpg">
+<img data-src="https://m.media-amazon.com/images/S/aplus-media/a2.jpg" src="https://m.media-amazon.com/images/G/01/x-locale/common/grey-pixel.gif"></div></div>
+<div id="important-information"><div class="a-section content"><h4>Ingredients</h4><p>%s</p></div>
+<div class="a-section content"><h4>Directions</h4><p>Apply 2-3 drops.</p></div></div>
+<div id="detailBullets_feature_div"><ul><li><span class="a-text-bold">Item Form ‏ : ‎</span><span>Liquid</span></li></ul></div>
+<div data-hook="review" id="R1ABC"><span class="a-profile-name">Mina</span>
+<i data-hook="review-star-rating"><span class="a-icon-alt">5.0 out of 5 stars</span></i>
+<a data-hook="review-title"><span>5.0 out of 5 stars</span> <span>Calm skin</span></a>
+<span data-hook="review-date">Reviewed in the United States on March 3, 2026</span>
+<span data-hook="format-strip">Size: 1.01 Fl Oz</span><span data-hook="avp-badge">Verified Purchase</span>
+<span data-hook="review-body"><span>Redness went down in a week.</span></span>
+<span data-hook="helpful-vote-statement">12 people found this helpful</span></div>
+<div data-hook="review" id="R2DEF"><span class="a-profile-name">Lee</span>
+<i data-hook="review-star-rating"><span class="a-icon-alt">3.0 out of 5 stars</span></i>
+<a data-hook="review-title"><span>Okay</span></a>
+<span data-hook="review-date">Reviewed in the United States on January 15, 2026</span>
+<span data-hook="review-body"><span>Sticky.</span></span>
+<span data-hook="helpful-vote-statement">One person found this helpful</span></div>
+</body></html>""" % INCI
+
+
+class AmazonTest(unittest.TestCase):
+    def test_product(self):
+        p = bare(Amazon).parse_product("B0GMRSG6YF", AMAZON_HTML)
+        self.assertEqual(p.name, "IOPE XMD Stem III Clinical Recovery Serum, 1.01 fl. oz.")
+        self.assertEqual((p.brand, p.price, p.rating, p.review_count), ("IOPE", 59, 4.6, 1234))
+        self.assertEqual(p.category, "Beauty & Personal Care > Skin Care > Serums")
+        self.assertEqual(p.extra["gallery_images"], ["https://m.media-amazon.com/images/I/A1._AC_SL1500_.jpg",
+                                                     "https://m.media-amazon.com/images/I/A2._AC_.jpg"])
+        self.assertEqual(p.detail_images, ["https://m.media-amazon.com/images/S/aplus-media/a1.jpg",
+                                           "https://m.media-amazon.com/images/S/aplus-media/a2.jpg"])
+        self.assertEqual(p.ingredients, INCI)
+        items = p.notice[0]["items"]
+        self.assertEqual(items["About this item"], "PDRN and hyaluronic acid recovery serum")
+        self.assertEqual(items["Directions"], "Apply 2-3 drops.")
+        self.assertEqual(items["Item Form"], "Liquid")
+
+    def test_reviews(self):
+        revs = bare(Amazon).parse_reviews("B0GMRSG6YF", AMAZON_HTML)
+        self.assertEqual([r.review_id for r in revs], ["R1ABC", "R2DEF"])
+        r = revs[0]
+        self.assertEqual((r.rating, r.date, r.author, r.helpful), (5.0, "2026-03-03", "Mina", 12))
+        self.assertEqual(r.text, "Calm skin\nRedness went down in a week.")
+        self.assertEqual(r.option, "Size: 1.01 Fl Oz")
+        self.assertTrue(json.loads(r.raw)["verified"])
+        self.assertEqual(revs[1].helpful, 1)
+
+    def test_reviews_skip_known(self):
+        a = bare(Amazon)
+        a._page = ("B0GMRSG6YF", AMAZON_HTML)
+        got = a.reviews("B0GMRSG6YF", known_ids={"R1ABC"})
+        self.assertEqual([r.review_id for r in got], ["R2DEF"])
+        got = a.reviews("B0GMRSG6YF", since="2026-02-01")
+        self.assertEqual([r.review_id for r in got], ["R1ABC"])
+
+    def test_helpers(self):
+        self.assertEqual(_amazon_date("Reviewed in the United Kingdom on 3 March 2026"), "2026-03-03")
+        self.assertEqual(_helpful("2,345 people found this helpful"), 2345)
+
+
+class GalleryDownloadTest(unittest.TestCase):
+    def test_collect_gallery_without_merge(self):
+        from beautyscope import images
+
+        class FakeFetcher:
+            def __init__(self):
+                self.urls = []
+
+            def request(self, method, url, **kw):
+                self.urls.append(url)
+                return type("R", (), {"status": 200, "content": b"\xff\xd8jpg", "headers": {"Content-Type": "image/jpeg"}})()
+
+        f = FakeFetcher()
+        root = Path(tempfile.mkdtemp())
+        row = {"product_id": "P521628", "name": "x", "detail_images": [],
+               "extra": {"gallery_images": ["https://a/1.jpg", "https://a/2.jpg"]}}
+        m = images.collect(f, "sephora", row, root)
+        self.assertEqual([g["file"] for g in m["gallery"]], ["gallery/001.jpg", "gallery/002.jpg"])
+        self.assertEqual(m["merged"], [])
+        self.assertTrue((root / "sephora" / "P521628" / "gallery" / "002.jpg").exists())
+        manifest = json.loads((root / "sephora" / "P521628" / "images.json").read_text())
+        self.assertEqual(len(manifest["gallery"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

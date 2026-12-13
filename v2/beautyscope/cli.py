@@ -24,7 +24,8 @@ from pathlib import Path
 from . import analyze
 from .blocking import BlockedError, DailyCapReached, RateLimitedError, is_queue_page, page_title, thin_page_reason
 from .http import Fetcher, FetchSettings
-from .sites import ADAPTERS
+from .sites import ADAPTERS, site_for_url
+from .sites.base import SiteAdapter
 from .store import Store
 
 log = logging.getLogger("beautyscope")
@@ -60,6 +61,10 @@ def _print(obj) -> None:
 def cmd_probe(args) -> int:
     """5번 정도만, 5초 이상 간격으로 요청해서 막히는지 본다. 봇 확인 화면이 나오면 즉시 멈춘다."""
     cfg = load_config(args.config)
+    if args.product and site_for_url(args.product):     # --product 에 상품 주소를 주면 그 사이트로
+        args.site = site_for_url(args.product)
+    if args.keyword is None:
+        args.keyword = "선크림" if args.site == "oliveyoung" else "iope serum"
     report = {"site": args.site, "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "modes": {}}
     modes = [("chrome", "chrome")]
     if args.compare:
@@ -176,8 +181,8 @@ def cmd_probe(args) -> int:
             return row
 
         print(f"\n== {label} 방식으로 확인 ==")
-        ok = step("main", lambda: page(base + "/store/main/main.do"))
-        if ok:
+        ok = step("main", lambda: page(base + getattr(ad, "home_path", "/")))
+        if ok and type(ad).ranking is not SiteAdapter.ranking:   # 랭킹이 있는 사이트만 (지금은 올리브영)
             ok = step("ranking", lambda: list_step(lambda: ad.ranking(limit=5), "랭킹"))
         if ok:
             ok = step("search", do_search)
@@ -197,7 +202,7 @@ def cmd_probe(args) -> int:
             print("  봇 확인/차단 화면이 나와서 여기서 멈춥니다 (풀지 않음).")
             break
 
-    if args.browser and verdict_all != "blocked":
+    if args.browser and verdict_all != "blocked" and args.site == "oliveyoung":
         print("\n== 화면 없는 브라우저로 상세 페이지 한 번 확인 ==")
         try:
             from .browser import BrowserSession
@@ -263,8 +268,11 @@ def cmd_product(args) -> int:
         n_ing = len(analyze.split_ingredients(p.ingredients))
         print(f"상세 설명 이미지 {len(p.detail_images)}장 ({p.extra.get('description_type') or '종류 모름'}), "
               f"상품정보 고시 표 {len(p.notice)}개, 전성분 {n_ing}개", file=sys.stderr)
-        if p.detail_images:
-            print(f"이미지 받기·이어 붙이기: python -m beautyscope images {p.product_id}", file=sys.stderr)
+        gallery = p.extra.get("gallery_images") or []
+        if gallery:
+            print(f"상품 사진 {len(gallery)}장", file=sys.stderr)
+        if p.detail_images or gallery:
+            print(f"이미지 받기: python -m beautyscope --site {p.site} images {p.product_id}", file=sys.stderr)
     return 0
 
 
@@ -275,12 +283,14 @@ def cmd_images(args) -> int:
     ad = make_adapter(args)
     gid = ad.parse_id(args.target)
     row = ad.store.get_product(ad.site, gid)
-    if args.refresh or not row or not row.get("detail_images"):
-        p = ad.product(gid)
+    def has_images(r) -> bool:
+        return bool(r and (r.get("detail_images") or (r.get("extra") or {}).get("gallery_images")))
+    if args.refresh or not has_images(row):
+        p = ad.product(args.target if "://" in args.target else gid)
         ad.store.upsert_product(p)
         row = ad.store.get_product(ad.site, gid)
-    if not row.get("detail_images"):
-        print("상세 설명 이미지 주소를 못 찾았어요. data/debug/ 에 저장된 응답을 보내 주세요.", file=sys.stderr)
+    if not has_images(row):
+        print("이미지 주소를 못 찾았어요. data/debug/ 에 저장된 응답을 보내 주세요.", file=sys.stderr)
         return 1
     # 이미지 서버는 요청 수가 많아 간격을 짧게 두고, 하루 한도는 '<사이트>_img' 로 따로 센다
     base = fetch_settings(cfg)
@@ -291,10 +301,12 @@ def cmd_images(args) -> int:
     m = images.collect(img_fetcher, ad.site, row, root, max_height=args.max_height,
                        do_merge=not args.no_merge, referer=ad.base_url + "/")
     ok = sum(1 for r in m["pieces"] if r["file"])
-    print(f"조각 {ok}/{len(m['pieces'])}장, 이어 붙인 파일 {len(m['merged'])}개 → {m['folder']}", file=sys.stderr)
+    g_ok = sum(1 for r in m["gallery"] if r["file"])
+    print(f"상세 조각 {ok}/{len(m['pieces'])}장, 이어 붙인 파일 {len(m['merged'])}개, "
+          f"상품 사진 {g_ok}/{len(m['gallery'])}장 → {m['folder']}", file=sys.stderr)
     for name in m["merged"]:
         print(str(Path(m["folder"]) / name))
-    return 0 if ok == len(m["pieces"]) else 1
+    return 0 if ok == len(m["pieces"]) and g_ok == len(m["gallery"]) else 1
 
 
 def cmd_reviews(args) -> int:
@@ -308,7 +320,7 @@ def cmd_reviews(args) -> int:
         if known:
             print(f"이미 모아 둔 리뷰 {len(known)}개가 있어서, 그보다 새 리뷰만 가져옵니다.", file=sys.stderr)
     # --since 를 직접 주면 예전 리뷰를 더 채우는 용도라 저장된 리뷰에서 멈추지 않는다
-    revs = ad.reviews(gid, since=since, max_reviews=args.max, known_ids=known)
+    revs = ad.reviews(args.target if "://" in args.target else gid, since=since, max_reviews=args.max, known_ids=known)
     added = ad.store.add_reviews(revs)
     print(f"가져온 리뷰 {len(revs)}개, 새로 저장 {added}개", file=sys.stderr)
     return 0
@@ -376,8 +388,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("probe", help="서버에서 차단 여부 확인")
-    p.add_argument("--keyword", default="선크림")
-    p.add_argument("--product", help="확인할 상품번호 (없으면 검색 첫 상품)")
+    p.add_argument("--keyword", default=None, help="검색해 볼 단어 (기본: 올리브영 '선크림', 그 밖 'iope serum')")
+    p.add_argument("--product", help="확인할 상품번호나 상품 주소 (없으면 검색 첫 상품). 주소를 주면 그 사이트로 확인")
     p.add_argument("--interval", type=float, default=5.0, help="요청 간격(초), 최소 5")
     p.add_argument("--compare", action="store_true", help="크롬 흉내 없는 평범한 접속도 비교")
     p.add_argument("--browser", action="store_true", help="화면 없는 브라우저로도 한 번 확인 (Playwright 필요)")
@@ -415,6 +427,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # URL 분기: 상품 주소를 주면 주소의 사이트로 어댑터를 고른다 (--site 를 따로 안 줘도 됨)
+    detected = site_for_url(getattr(args, "target", None) or "")
+    if detected and detected != args.site:
+        if args.site != "oliveyoung":
+            print(f"주소가 {detected} 라서 --site {args.site} 대신 {detected} 로 처리해요.", file=sys.stderr)
+        args.site = detected
     import os
     os.environ.setdefault("BEAUTYSCOPE_DATA", str(Path(args.db).parent))
     if args.show_browser:

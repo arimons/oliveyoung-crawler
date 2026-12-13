@@ -132,19 +132,24 @@ def merge(files: list[Path], out_base: Path, max_height: int = MAX_JPEG_SIDE, qu
 
 def collect(fetcher, site: str, product: dict, root: Path, max_height: int = MAX_JPEG_SIDE,
             do_merge: bool = True, referer: str = "") -> dict:
-    """한 상품의 상세 이미지를 root/<site>/<상품번호>/ 에 받고 이어 붙인 뒤, 같은 폴더에 images.json 을 남긴다."""
+    """한 상품의 상세 이미지를 root/<site>/<상품번호>/pieces 에 받고 이어 붙이고, 상품 사진 갤러리는
+    gallery/ 에 따로 받은 뒤, 같은 폴더에 images.json 을 남긴다."""
     pid = product["product_id"]
     urls = product.get("detail_images") or []
     folder = root / site / pid
     pieces = folder / "pieces"
-    rows = download(fetcher, urls, pieces, referer=referer)
+    rows = download(fetcher, urls, pieces, referer=referer) if urls else []
     files = [pieces / r["file"] for r in rows if r["file"]]
     merged = merge(files, folder / pid, max_height=max_height) if do_merge and files else []
+    # 상품 사진 갤러리(세포라·얼타·아마존): 한 장씩 따로 보는 사진이라 이어 붙이지 않는다
+    gallery_urls = (product.get("extra") or {}).get("gallery_images") or []
+    gallery = download(fetcher, gallery_urls, folder / "gallery", referer=referer) if gallery_urls else []
     manifest = {
         "site": site, "product_id": pid, "name": product.get("name", ""), "brand": product.get("brand", ""),
         "collected_at": time.strftime("%Y-%m-%d %H:%M:%S"), "max_height": max_height,
         "pieces": [{**r, "file": f"pieces/{r['file']}" if r["file"] else ""} for r in rows],
         "merged": [Path(m).name for m in merged],
+        "gallery": [{**r, "file": f"gallery/{r['file']}" if r["file"] else ""} for r in gallery],
     }
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "images.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
