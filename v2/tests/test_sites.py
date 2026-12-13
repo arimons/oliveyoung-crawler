@@ -371,6 +371,20 @@ class SephoraCarouselTest(unittest.TestCase):
                          ["s2966935-main-zoom.jpg", "s2966935-av-01-zoom.jpg", "s2966935-av-02-zoom.jpg", "s2966935-av-03-zoom.jpg"])
         self.assertEqual(Sephora.videos(html), ["https://cdn.example.com/v/stem.mp4"])
 
+    def test_sephora_product_video_ids(self):
+        # 실제 상품 페이지의 productVideos 형식: videoUrl 은 sephora.com/<영상 ID>
+        html = ('{"productVideos":[{"filePath":"6393036953112","videoUrl":"https://www.sephora.com/6393036953112"},'
+                '{"filePath":"6393560326112","videoUrl":"https://www.sephora.com/6393560326112"}]}'
+                '<a href="https://www.sephora.com/product/x">not a video</a>')
+        self.assertEqual(Sephora.videos(html), ["https://www.sephora.com/6393036953112",
+                                                "https://www.sephora.com/6393560326112"])
+
+    def test_sephora_video_same_id_listed_once(self):
+        # 같은 영상(ID 6393560326112)이 productVideos 와 Brightcove 플레이어 주소로 두 번 나와도 한 번만 저장
+        html = ('{"productVideos":[{"videoUrl":"https://www.sephora.com/6393560326112"}],'
+                '"embedUrl":"http://players.brightcove.net/6072792324001/default_default/index.html?videoId=6393560326112"}')
+        self.assertEqual(Sephora.videos(html), ["https://www.sephora.com/6393560326112"])
+
 
 class GalleryDownloadTest(unittest.TestCase):
     def test_collect_gallery_without_merge(self):

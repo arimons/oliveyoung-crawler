@@ -291,14 +291,21 @@ class Sephora(SiteAdapter):
     def videos(html: str) -> list[str]:
         """캐러셀에 같이 나오는 상품 영상 주소 (예전 sephora.py 와 같은 방식으로 페이지 글자에서 찾음). 영상 파일은 받지 않고 주소만 저장."""
         out: list[str] = []
+        seen: set[str] = set()
         cands = [m.group(1) for m in re.finditer(r'"(?:embedUrl|contentUrl|videoUrl|video_url|videoFile|filePath)"\s*:\s*"((?:[^"\\]|\\.)+)"', html, re.I)]
         cands += [m.group(0) for m in re.finditer(r'https?:(?:\\?/){2}[^"\'<>\s]+?(?:\.mp4|\.m3u8|youtube\.com/(?:watch|embed|shorts)[^"\'<>\s]*|youtu\.be/[^"\'<>\s]+|vimeo\.com/[^"\'<>\s]+|players\.brightcove\.net/[^"\'<>\s]+)', html, re.I)]
         for c in cands:
             u = _abs(c.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&"))
             low = u.lower()
-            if not low.startswith("http") or not any(t in low for t in (".mp4", ".m3u8", "youtube.com", "youtu.be", "vimeo.com", "brightcove")):
+            # 세포라 productVideos 의 videoUrl 은 https://www.sephora.com/<영상 ID> 형식이라 따로 허용한다.
+            sephora_video = "sephora.com/" in low and re.search(r"/\d{6,}$", u) is not None
+            if not low.startswith("http") or not (sephora_video or any(t in low for t in (".mp4", ".m3u8", "youtube.com", "youtu.be", "vimeo.com", "brightcove"))):
                 continue
-            if u not in out:
+            # 같은 영상이 여러 주소로 나오면 영상 ID 가 같은 것은 한 번만 저장한다 (예: productVideos 와 Brightcove 플레이어 주소).
+            m_id = re.search(r"/(\d{6,})$", u) or re.search(r"videoId=(\d+)", u)
+            key = m_id.group(1) if m_id else u
+            if key not in seen:
+                seen.add(key)
                 out.append(u)
         return out[:10]
 
