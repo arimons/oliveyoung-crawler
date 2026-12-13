@@ -11,8 +11,9 @@
 - 사진: 상품 갤러리 큰 사진(hiRes) → extra["gallery_images"].
 - 상세 설명 이미지: 'From the brand' / 'Product description' 의 A+ 이미지 → detail_images (올리브영처럼 이어 붙임).
 - 전성분: 'Important information' 의 Ingredients 칸.
-- 리뷰: 상품 페이지에 나오는 리뷰만(보통 8-10개). 아마존은 전체 리뷰 목록을 로그인해야 보여 주므로
-  이 프로그램은 거기까지 가지 않는다.
+- 리뷰: 2026-12-13 맥에서 받은 페이지는 리뷰 칸이 'Sign in to see customer reviews' 였다(리뷰 글 0개).
+  로그인 없이 보이는 것: 별점 분포(%), 'Customers say' 요약, 항목별(보습·효과·광채 …) 언급 수·긍부정 수·요약과
+  리뷰 발췌문 몇 줄(리뷰 번호 포함) → product 가 extra 에 저장. 리뷰 글이 페이지에 있으면 reviews 가 읽는다.
 - 'Robot Check' 화면이 나오면 풀지 않고 멈춘다(blocking.py).
 """
 from __future__ import annotations
@@ -145,11 +146,57 @@ class Amazon(SiteAdapter):
         items.update({k: v for k, v in info.items()})
         items.update({k: v for k, v in facts.items() if k not in items})
         p.notice = [{"title": "Amazon product details", "items": {k: v for k, v in items.items() if v}}]
-        summary = soup.select_one('[data-hook="cr-product-insights-summary"], #product-summary')
         p.extra.update({"asin": asin, "gallery_images": gallery,
-                        "customers_say": _clean(summary.get_text(" ")) if summary else "",
                         "on_page_reviews": len(soup.select('[data-hook="review"]'))})
+        p.extra.update(self.review_insights(soup))
         return p
+
+    @staticmethod
+    def review_insights(soup: BeautifulSoup) -> dict:
+        """로그인 없이 상품 페이지에 보이는 리뷰 정보 (2026-12-13 맥에서 받은 페이지로 확인).
+
+        - star_histogram: 별점별 비율(%)  예: {"5": 68, "4": 17, ...}
+        - customers_say: 아마존이 리뷰 글로 만든 요약 (AI 요약이라고 페이지에 표시됨)
+        - review_aspects: 항목별 언급 수(긍정/부정)와 요약, 리뷰 발췌문(리뷰 번호 포함)
+        리뷰 전문 목록은 'Sign in to see customer reviews' 로 막혀 있다.
+        """
+        out: dict = {}
+        hist = {}
+        for a in soup.select('[aria-label*="percent of reviews have"]'):
+            m = re.match(r"(\d+) percent of reviews have (\d) stars?", a.get("aria-label", ""))
+            if m:
+                hist.setdefault(m.group(2), int(m.group(1)))
+        if hist:
+            out["star_histogram"] = dict(sorted(hist.items(), reverse=True))
+        box = soup.select_one('[data-cel-widget="cr-product-insights-detail-page"]') or soup
+        summ = box.select_one('[data-testid="overall-summary"]')
+        if summ:
+            out["customers_say"] = _clean(summ.get_text(" "))
+        aspects = []
+        for sheet in box.select('[data-testid^="bottomsheet-content-"]'):
+            name = sheet["data-testid"][len("bottomsheet-content-"):]
+            row = {"aspect": name}
+            ment = sheet.select_one('[data-testid="mentions-inline"]')
+            m = re.search(r"(\d+) customers mention [^,]+, (\d+) positive, (\d+) negative", ment.get_text(" ") if ment else "")
+            if m:
+                row.update(mentions=int(m.group(1)), positive=int(m.group(2)), negative=int(m.group(3)))
+            sm = sheet.select_one('[data-testid="aspect-summary"]')
+            row["summary"] = _clean(sm.get_text(" ")) if sm else ""
+            quotes = []
+            for link in sheet.select('a[aria-label^="Read more"]'):
+                rid = re.search(r"/(R[A-Z0-9]{8,20})", link.get("href", ""))
+                holder = link.find_parent(lambda t: t.name == "div" and _clean(t.get_text(" ")).startswith(("\"", "“")))
+                text = _clean(holder.get_text(" ")) if holder else ""
+                text = re.sub(r"\s*Read more$", "", text).strip().strip('"“” ').strip()
+                if text:
+                    quotes.append({"review_id": rid.group(1) if rid else "", "text": text})
+            row["quotes"] = quotes
+            aspects.append(row)
+        if aspects:
+            out["review_aspects"] = aspects
+        if "sign in to see customer reviews" in _clean(soup.get_text(" ")).lower():
+            out["reviews_need_sign_in"] = True
+        return out
 
     @staticmethod
     def gallery_images(html: str, soup: BeautifulSoup) -> list[str]:
@@ -250,23 +297,17 @@ class Amazon(SiteAdapter):
             low = html.lower()
             log.info("상품 페이지 글자에 리뷰가 없어요: 리뷰 표시(data-hook=review) %d곳, 리뷰 목록 칸 %s, 페이지 %d bytes. 저장: %s",
                      low.count('data-hook="review"'), "있음" if "cm-cr-dp-review-list" in low else "없음", len(html), path)
-            if self.allow_browser:
-                log.info("화면 없는 브라우저로 상품 페이지를 열어 화면에 뜨는 리뷰를 읽어요.")
-                batch = self._reviews_browser(asin)
-        log.info("아마존은 전체 리뷰 목록을 로그인해야 보여 줘서 상품 페이지에 나온 리뷰 %d개만 모았어요.", len(batch))
+            if "sign in to see customer reviews" in low:
+                # 2026-12-13 맥: 상품 페이지 리뷰 칸이 'Sign in to see customer reviews' 로 막혀 있었다.
+                # 로그인은 하지 않는다. 대신 product 가 별점 분포·요약·항목별 발췌문을 extra 에 저장한다.
+                log.info("아마존이 리뷰 글을 로그인한 사람에게만 보여 줘요. 별점 분포·요약·항목별 발췌문은 product 결과의 "
+                         "extra(star_histogram, customers_say, review_aspects)에 있어요.")
+        log.info("아마존 리뷰 글 %d개.", len(batch))
         batch.sort(key=lambda r: r.date or "", reverse=True)
         keep, _ = keep_newer(batch, since, None)
         if known_ids:       # 페이지 리뷰는 최신순이 아니라서 이미 있는 것만 뺀다
             keep = [r for r in keep if r.review_id not in known_ids]
         return keep[:max_reviews]
-
-    def _reviews_browser(self, asin: str) -> list[Review]:
-        from ..browser import BrowserSession
-        with BrowserSession(locale="en-US") as b:
-            b._ctx.add_cookies([{"name": "i18n-prefs", "value": "USD", "domain": ".amazon.com", "path": "/"}])
-            b.goto(self.product_url(asin), wait=4)
-            b.scroll_until(lambda: 'data-hook="review"' in b.rendered_html(), max_scrolls=20, pause=1.5)
-            return self.parse_reviews(asin, b.rendered_html())
 
     def parse_reviews(self, asin: str, html: str) -> list[Review]:
         soup = BeautifulSoup(html, "html.parser")

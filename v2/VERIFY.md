@@ -186,3 +186,9 @@
 - 아마존: probe 메인 HTTP 202 2KB(suspect), 검색 5개. product 평점 4.3, 리뷰 108, 가격 77941(통화 불명, 한국 접속이라 원화로 보임). images 상세 조각 26장 → 3장, 사진 9장. reviews 0개
 - 고친 것: 세포라 열쇠를 스크립트·브라우저로 스스로 찾고 data/site_keys.json 에 저장, 평점·리뷰 수는 화면 글자와 리뷰 서비스 통계로 채움, 세포라 검색은 브라우저로 다시 시도. 아마존은 달러 요청 쿠키와 통화 표시, 리뷰 0개면 원인 기록 후 브라우저로 다시 읽기. 얼타도 같은 열쇠 찾기
 - 다시 볼 것: --no-browser 없이 product / reviews / search
+
+### 2026-12-13 17:16 맥 두 번째 실행 결과와 고친 것
+- 세포라: 화면 없는 브라우저가 Access Denied 를 받아 멈춤(우회하지 않음). → 세포라는 브라우저를 쓰지 않고, 예전 sephora.py 가 쓰던 자리(상품 페이지의 `bvApi_rwdRating_desktop_read` token)에서 리뷰 열쇠를 읽게 바꿈. 예전 코드의 undetected_chromedriver 방식은 봇 확인을 피해 가는 방식이라 가져오지 않음.
+- 아마존: 이름, 59 USD, 평점 4.3, 리뷰 108개 정상. 리뷰 글 목록은 'Sign in to see customer reviews' 로 로그인 필요 → 로그인하지 않음. 로그인 없이 보이는 별점 분포, 요약, 항목 5개(보습 14/12/2 등)와 발췌문 4개씩을 `extra` 에 저장. 이 페이지엔 전성분(INCI)이 없고 핵심 성분(PDRN, 히알루론산)만 있음.
+- 다음 확인: 맥에서 `git pull` 후 세포라 `--no-browser product`, `--no-browser reviews`.
+

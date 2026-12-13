@@ -321,6 +321,40 @@ class SelfFindTest(unittest.TestCase):
         self.assertIsNone(looks_like_challenge(202, "<html>" + "x" * 2000 + "</html>"))
 
 
+class LatestMacFixTest(unittest.TestCase):
+    """2026-12-13 두 번째 맥 결과 반영: 세포라 열쇠 위치, 아마존 로그인 없이 보이는 리뷰 정보."""
+
+    def test_sephora_token_from_old_code_location(self):
+        from beautyscope.sites.sephora import _passkey
+        html = 'x "bvApi_rwdRating_desktop_read":{"host":"api.bazaarvoice.com","token":"caXyZ123abc456DEF789ghi"} y'
+        self.assertEqual(_passkey(html), "caXyZ123abc456DEF789ghi")
+        html2 = '"bvApi_rwdRating_mWeb_read":{"token":"mwebTOKEN1234567890abc"}'
+        self.assertEqual(_passkey(html2), "mwebTOKEN1234567890abc")
+
+    def test_amazon_insights_without_sign_in(self):
+        from bs4 import BeautifulSoup
+        html = """<html><body>
+        <a aria-label="68 percent of reviews have 5 stars"></a>
+        <a aria-label="5 percent of reviews have 1 star"></a>
+        <div data-cel-widget="cr-product-insights-detail-page">
+          <p data-testid="overall-summary">Customers find it moisturizing.</p>
+          <div data-testid="bottomsheet-content-moisturizing">
+            <span data-testid="mentions-inline">14 customers mention moisturizing, 12 positive, 2 negative</span>
+            <p data-testid="aspect-summary">Very hydrating.</p>
+            <div>"Keeps my skin soft all day <a aria-label="Read more of this review" href="/portal/customer-reviews/srp/-/R1TDU2OL2KRYDT">Read more</a></div>
+          </div>
+        </div>
+        <h3>Sign in to see customer reviews</h3></body></html>"""
+        out = Amazon.review_insights(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(out["star_histogram"], {"5": 68, "1": 5})
+        self.assertEqual(out["customers_say"], "Customers find it moisturizing.")
+        asp = out["review_aspects"][0]
+        self.assertEqual((asp["aspect"], asp["mentions"], asp["positive"], asp["negative"]), ("moisturizing", 14, 12, 2))
+        self.assertEqual(asp["quotes"][0]["review_id"], "R1TDU2OL2KRYDT")
+        self.assertIn("Keeps my skin soft", asp["quotes"][0]["text"])
+        self.assertTrue(out["reviews_need_sign_in"])
+
+
 class GalleryDownloadTest(unittest.TestCase):
     def test_collect_gallery_without_merge(self):
         from beautyscope import images

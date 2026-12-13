@@ -136,11 +136,11 @@ python -m beautyscope --no-browser export "$URL"
 |---|---|---|---|---|
 | 세포라 | 상품 사진 전부(가장 큰 크기) | 없음(글로 된 설명) | Ingredients 칸 (핵심 성분 설명은 따로) | Bazaarvoice, 최신순 전체 |
 | 얼타 | 상품 사진 전부 | 없음(글로 된 설명) | Ingredients 칸 | PowerReviews, 최신순 전체 |
-| 아마존 | 상품 사진 전부(hiRes) | A+ 이미지('From the brand', 'Product description'), 이어 붙임 | Important information 의 Ingredients | 상품 페이지에 보이는 것만 (전체 목록은 로그인 필요라 안 감) |
+| 아마존 | 상품 사진 전부(hiRes) | A+ 이미지('From the brand', 'Product description'), 이어 붙임 | Important information 의 Ingredients (이 상품은 페이지에 전성분이 없고 A+ 이미지 안에만 있을 수 있음) | 리뷰 글 목록은 로그인해야 보여서 안 감. 대신 별점 분포, 'Customers say' 요약, 항목별 언급 수(긍정/부정)와 발췌문을 `extra` 에 저장 |
 
 - 상품 사진은 `images/<사이트>/<상품번호>/gallery/` 에 한 장씩, 상세 설명 이미지는 올리브영처럼 `pieces/` 에 받고 이어 붙여요.
 - 전성분 칸에 핵심 성분 설명 줄(예: "-PDRN: …")이 섞여 있으면 전성분은 `ingredients`, 설명 줄은 `extra.ingredient_highlights` 로 나눠요.
-- 리뷰 서비스의 공개 열쇠는 수집기가 스스로 찾아요: 상품 페이지 → 페이지가 불러오는 스크립트 몇 개 → (브라우저 허용 시, 즉 `--no-browser` 없이) 화면 없는 브라우저로 상품 페이지를 한 번 열어 화면이 보내는 리뷰 요청 주소에서 읽기. 찾은 값은 `data/site_keys.json` 에 저장돼서 다음부터는 브라우저 없이 바로 써요. 직접 넣고 싶으면 `beautyscope.json` 의 `sephora.bv_passkey` / `ulta.pr_merchant_id`, `ulta.pr_api_key`.
+- 리뷰 서비스의 공개 열쇠는 수집기가 스스로 찾아요. 세포라는 예전 수집기처럼 상품 페이지 안의 `bvApi_rwdRating_desktop_read` 의 token 을 읽고(브라우저 안 씀, 세포라는 화면 없는 브라우저를 Access Denied 로 막음), 없으면 페이지가 불러오는 스크립트 몇 개를 봐요. 얼타는 페이지 → 스크립트 → (`--no-browser` 없을 때) 화면 없는 브라우저 순. 찾은 값은 `data/site_keys.json` 에 저장돼요. 직접 넣고 싶으면 `beautyscope.json` 의 `sephora.bv_passkey` / `ulta.pr_merchant_id`, `ulta.pr_api_key`.
 - 아마존은 한국에서 열면 가격을 원화로 보여 줘요. 수집기는 달러로 달라고 요청하고(`i18n-prefs=USD`), 그래도 다른 통화면 `currency` 칸에 그 통화를 적고 경고를 띄워요. 원래 글자는 `extra.price_text`.
 - 세포라·얼타는 상품 설명이 글이라 '상세 설명 이미지'가 없어요(0장이 정상). 사진은 `gallery/`.
 - 이름을 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 그 파일로 읽는 규칙을 고칩니다.

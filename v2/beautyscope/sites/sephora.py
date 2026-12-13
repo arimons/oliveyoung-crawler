@@ -13,7 +13,8 @@
 - 크롬 흉내 HTTP 로 상품 페이지가 열리는지 (Akamai 차단 여부).
 - 리뷰: 세포라는 Bazaarvoice 리뷰 서비스를 쓴다. 공개용 열쇠(passkey)는 수집기가 스스로 찾는다
   (상품 페이지 → 페이지 스크립트 → 브라우저 허용 시 화면이 보내는 리뷰 요청 주소). 찾으면 data/site_keys.json 에 저장.
-  2026-12-13 맥: --no-browser 로는 페이지·스크립트에서 못 찾았음(그래서 브라우저 단계 추가).
+  2026-12-13 맥: --no-browser 로는 페이지·스크립트에서 못 찾았고, 화면 없는 브라우저는 Access Denied 로 막힘.
+  → 사용자의 예전 코드가 쓰던 자리("bvApi_rwdRating_desktop_read" 의 "token")를 먼저 보게 고침. 세포라는 브라우저로 찾지 않음.
 - 2026-12-13 맥: 페이지 JSON 에서 평점·리뷰 수가 비어 나옴 → 화면 글자, 리뷰 서비스 통계 순으로 채운다.
 - 세포라 상품 설명은 글이라 '상세 설명 이미지'는 없다(0장이 정상). 사진은 extra.gallery_images.
 """
@@ -292,6 +293,8 @@ class Sephora(SiteAdapter):
         html = page[1] if page and page[0] == pid else \
             self.http.get(self.product_url(pid, sku), referer=self.base_url + "/").text
         pk = _passkey(html) or self._passkey_from_scripts(html)
+        if not pk:
+            save_debug(self.site, "product_nokey", html)
         if not pk and use_browser and self.allow_browser:
             log.info("리뷰 서비스 열쇠를 글자에서 못 찾아서, 화면 없는 브라우저로 상품 페이지를 한 번 열어 찾아요.")
             for u in browser_capture_urls(self.product_url(pid, sku), "bazaarvoice.com"):
@@ -339,10 +342,11 @@ class Sephora(SiteAdapter):
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
                 known_ids: Optional[set] = None) -> list[Review]:
         pid = self.parse_id(product_id)
-        pk = self.review_key(pid, self.sku_from(product_id))
+        # 2026-12-13 맥: 화면 없는 브라우저는 세포라가 Access Denied 로 막음 → 세포라는 브라우저로 열쇠를 찾지 않는다
+        pk = self.review_key(pid, self.sku_from(product_id), use_browser=False)
         if not pk:
-            hint = "" if self.allow_browser else " --no-browser 를 빼고 다시 돌리면 화면 없는 브라우저로 한 번 열어서 찾아요."
-            raise RuntimeError("세포라 리뷰 서비스(Bazaarvoice)의 공개 열쇠를 페이지와 스크립트에서 못 찾았어요." + hint)
+            raise RuntimeError("세포라 리뷰 서비스(Bazaarvoice)의 공개 열쇠를 페이지와 스크립트에서 못 찾았어요. "
+                               "data/debug/ 에 상품 페이지를 저장했어요.")
         api = {**DEFAULT_REVIEW_API, **(self.config.get("review_api") or {})}
         size = int(api.get("page_size", 100))
         out: list[Review] = []
@@ -373,7 +377,18 @@ class Sephora(SiteAdapter):
 
 
 def _passkey(html: str) -> str:
-    m = PASSKEY_RE.search(html or "")
+    """세포라 페이지 글자에서 리뷰 서비스 공개 열쇠.
+
+    사용자의 예전 코드(sephora.py, _extract_bazaarvoice_token)가 쓰던 자리를 먼저 본다:
+    페이지 JSON 의 "bvApi_rwdRating_desktop_read": {..."token": "<열쇠>"} (모바일은 bvApi_rwdRating_mWeb_read).
+    그다음 passkey=… 꼴.
+    """
+    html = html or ""
+    for name in ("bvApi_rwdRating_desktop_read", "bvApi_rwdRating_mWeb_read", r"bvApi_[A-Za-z_]*read"):
+        m = re.search(r'"' + name + r'"\s*:\s*\{[^}]*?"token"\s*:\s*"([^"\\]{16,120})"', html)
+        if m:
+            return m.group(1)
+    m = PASSKEY_RE.search(html)
     return m.group(1) if m else ""
 
 
