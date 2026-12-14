@@ -391,7 +391,8 @@ class UltaIngredientsTest(unittest.TestCase):
         ulta = bare(Ulta)
 
         class R:
-            text = "<html><head><title>Ulta Beauty</title></head><body><h1>We can’t load this page</h1></body></html>"
+            text = ('<html><head><title>Ulta Beauty</title></head><body><h1>We can’t load this page right now.</h1>'
+                    '<script>{"@type":"Product","name":"Recommended"}</script></body></html>')   # 추천 상품 데이터가 섞여 있다
 
         class Http:
             def get(self, *a, **k): return R()

@@ -744,24 +744,45 @@ if __name__ == "__main__":
 
 
 class ShellProductGuardTest(unittest.TestCase):
-    def test_shell_does_not_overwrite_saved_product(self):
+    def setUp(self):
         import tempfile
+        from beautyscope.store import Store
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(str(Path(self.tmp.name) / "t.db"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ad(self, make):
+        store, asked = self.store, []
+
+        class Ad:
+            site = "ulta"
+            def __init__(self): self.store = store
+            def parse_id(self, t): return "pimprod1"
+            def product(self, target, details=True):
+                asked.append(target)
+                return make(target)
+
+        return Ad(), asked
+
+    def test_shell_does_not_overwrite_saved_product(self):
         from beautyscope import ops
         from beautyscope.models import Product
-        from beautyscope.store import Store
-        with tempfile.TemporaryDirectory() as d:
-            store = Store(str(Path(d) / "t.db"))
-            store.upsert_product(Product(site="ulta", product_id="pimprod1", url="u", name="Serum", price=21.0, rating=4.0))
+        self.store.upsert_product(Product(site="ulta", product_id="pimprod1", url="u", name="Serum", price=21.0, rating=4.0))
+        ad, _ = self.ad(lambda t: Product(site="ulta", product_id="pimprod1", url="u", name="We can't load this page"))
+        with self.assertRaises(RuntimeError):
+            ops.save_product(ad, "pimprod1")
+        self.assertEqual(self.store.get_product("ulta", "pimprod1")["name"], "Serum")
+        ad, _ = self.ad(lambda t: Product(site="ulta", product_id="pimprod1", url="u", name="Serum v2", price=22.0))
+        ops.save_product(ad, "pimprod1")
+        self.assertEqual(self.store.get_product("ulta", "pimprod1")["name"], "Serum v2")
 
-            class Ad:
-                site = "ulta"
-                def __init__(self, p): self.p, self.store = p, store
-                def product(self, target, details=True): return self.p
-
-            shell = Product(site="ulta", product_id="pimprod1", url="u", name="We can't load this page")
-            with self.assertRaises(RuntimeError):
-                ops.save_product(Ad(shell), "pimprod1")
-            self.assertEqual(store.get_product("ulta", "pimprod1")["name"], "Serum")
-            ops.save_product(Ad(Product(site="ulta", product_id="pimprod1", url="u", name="Serum v2", price=22.0)), "pimprod1")
-            self.assertEqual(store.get_product("ulta", "pimprod1")["name"], "Serum v2")
-
+    def test_recollect_by_id_uses_saved_url(self):
+        from beautyscope import ops
+        from beautyscope.models import Product
+        full = "https://www.ulta.com/p/serum-pimprod1?sku=9"
+        self.store.upsert_product(Product(site="ulta", product_id="pimprod1", url=full, name="Serum", price=21.0))
+        ad, asked = self.ad(lambda t: Product(site="ulta", product_id="pimprod1", url=t, name="Serum", price=21.0))
+        ops.save_product(ad, "pimprod1")
+        self.assertEqual(asked, [full])

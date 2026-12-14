@@ -31,7 +31,6 @@ log = logging.getLogger("beautyscope.ulta")
 
 # 2026-12-14: 짧은 시간에 여러 번 부르면 가끔 상품 대신 이 화면을 200 으로 보낸다. 그대로 읽으면 이름을 덮어쓴다.
 ERROR_PAGE_RE = re.compile(r"We can.{0,3}t load this page", re.I)
-PRODUCT_LD_RE = re.compile(r'"@type"\s*:\s*"Product"')
 PID_RE = re.compile(r"((?:pimprod|xlsimpprod)\d{4,12})", re.I)
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 PR_KEY_RE = re.compile(r"""(?:apiKey|api_key|apikey)["']?\s*[:=]\s*["'](""" + UUID + ")", re.I)
@@ -101,10 +100,12 @@ class Ulta(SiteAdapter):
         sku = self.sku_from(product_id) or str(self.config.get("sku") or "")
         src = product_id if product_id.startswith("http") else self.product_url(pid, sku)
         r = self.http.get(src, referer=self.base_url + "/")
-        if ERROR_PAGE_RE.search(r.text[:200_000]) and not PRODUCT_LD_RE.search(r.text):
-            save_debug(self.site, "product_error_page", r.text)
-            raise RuntimeError("얼타가 상품 대신 오류 화면('We can't load this page')을 보냈어요. 잠시 뒤 다시 수집해 주세요.")
         p = self.parse_product(pid, r.text, sku, url=src)
+        if ERROR_PAGE_RE.search(r.text) and p.price is None:
+            # 오류 화면에도 추천 상품의 구조화 데이터가 섞여 있어, 문구가 있고 가격을 못 읽었을 때 오류로 본다
+            save_debug(self.site, "product_error_page", r.text)
+            raise RuntimeError("얼타가 상품 대신 오류 화면('We can't load this page')을 보냈어요. "
+                               "상품 주소 전체(이름이 들어간 주소)로 수집해 주세요.")
         if not p.name:
             save_debug(self.site, "product", r.text)
         self._page_html = r.text

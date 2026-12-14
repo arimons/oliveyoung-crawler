@@ -48,6 +48,11 @@ def images_root(db: str | Path, out_dir: str | Path | None = None) -> Path:
 def save_product(ad, target: str, details: bool = True):
     """상품을 읽어 저장한다. 오류 화면을 상품으로 잘못 읽은 '껍데기'(가격·평점·리뷰 수·전성분·이미지가 모두 없음)가
     이미 정보가 있는 상품을 덮어쓰려 하면 저장하지 않고 멈춘다(2026-12-14 얼타 오류 화면으로 이름이 덮어써진 일)."""
+    if "://" not in target:
+        # 상품번호만 오면(DB 화면의 '다시 수집') 저장해 둔 원래 주소로 읽는다. 얼타는 이름 없는 주소에 오류 화면을 준다
+        saved = ad.store.get_product(ad.site, ad.parse_id(target))
+        if saved and "://" in (saved.get("url") or ""):
+            target = saved["url"]
     p = ad.product(target, details=details)
     old = ad.store.get_product(p.site, p.product_id)
     if old and is_shell(p) and not is_shell_dict(old):
