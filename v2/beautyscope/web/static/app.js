@@ -59,3 +59,34 @@ document.querySelectorAll("[data-tabs]").forEach(function (nav) {
     });
   });
 });
+
+// 전성분 탭: 구성품 칩 전환, 보이는 구성품의 전성분을 쉼표로 이어 복사
+(function () {
+  var box = document.querySelector("[data-inci]");
+  if (!box) return;
+  var secs = box.querySelectorAll(".inci-sec");
+  function current() {
+    var on = box.querySelector("input[name=inci-sec]:checked");
+    return on ? on.value : null;
+  }
+  function show() {
+    var v = current();
+    secs.forEach(function (s) { s.hidden = v !== null && v !== "" && s.dataset.sec !== v; });
+  }
+  box.addEventListener("change", function (e) { if (e.target.name === "inci-sec") show(); });
+  var btn = box.querySelector("[data-inci-copy]");
+  if (btn) btn.addEventListener("click", function () {
+    var parts = [];
+    secs.forEach(function (s) {
+      if (s.hidden) return;
+      var names = Array.prototype.map.call(s.querySelectorAll(".v"), function (el) { return el.textContent.trim(); });
+      var label = secs.length > 1 && s.dataset.sec ? "[" + s.dataset.sec + "] " : "";
+      parts.push(label + names.join(", "));
+    });
+    var text = parts.join("\n");
+    var done = function () { var t = btn.textContent; btn.textContent = "복사했어요"; setTimeout(function () { btn.textContent = t; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done);
+    else { var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); done(); }
+  });
+  show();
+})();

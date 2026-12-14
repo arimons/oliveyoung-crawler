@@ -516,3 +516,14 @@ details.prompt[open] summary::before { content: "▾"; }
   .report-wrap { max-width: none; }
   .panel, .report-sheet { border: 0; padding: 0; }
 }
+
+/* 전성분 탭: 구성품 칩으로 고르고, 번호 붙은 여러 단 목록으로 본다 */
+.inci-bar { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+.inci-head { margin: 18px 0 6px; font-size: var(--fs-title); }
+.inci-sec:first-of-type .inci-head { margin-top: 4px; }
+.inci-list { list-style: none; margin: 0; padding: 0; columns: 4 210px; column-gap: 28px; }
+.inci-list li { break-inside: avoid; display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line-subtle); font-size: var(--fs-md); }
+.inci-list .n { flex: 0 0 2.2em; text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; }
+.inci-list .v { min-width: 0; overflow-wrap: anywhere; }
+.inci-list li.hit .v { color: var(--accent); font-weight: 600; }
+

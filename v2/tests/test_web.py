@@ -173,6 +173,19 @@ class WebPages(unittest.TestCase):
         self.assertEqual(q.setting("prompt_image"), "")   # 저장본이 지워져 기본 지시문을 쓴다
         self.assertEqual(self.c.get("/analysis?sel=oliveyoung:A0001").status_code, 200)
 
+    def test_ingredients_tab(self):
+        html = self.c.get("/products/oliveyoung/A0001?tab=ingredients&ing=나이아신").text
+        self.assertIn('class="inci-list"', html)
+        self.assertIn('class="hit"><span class="n">2</span><span class="v">나이아신아마이드', html)   # 검색한 성분 강조
+        self.assertNotIn('name="inci-sec"', html)                       # 구성품이 하나면 칩 없음
+        Store(self.db).upsert_product(Product(site="oliveyoung", product_id="A0002", url="https://x/2", name="세트",
+                                              ingredients="[본품] 정제수, 글리세린\n[증정품] 정제수, 부틸렌글라이콜, 향료"))
+        html = self.c.get("/products/oliveyoung/A0002?tab=ingredients").text
+        self.assertIn("<span>전체 5</span>", html)
+        self.assertIn("<span>본품 2</span>", html)
+        self.assertIn("<span>증정품 3</span>", html)
+        self.assertEqual(html.count('class="inci-sec"'), 2)
+
     def test_pptx_explains_missing_template(self):
         r = self.c.get("/report/oliveyoung/A0001/pptx")
         self.assertEqual(r.status_code, 409)

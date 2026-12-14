@@ -102,10 +102,25 @@
       {% endif %}
     {% elif sel.tab == 'ingredients' %}
       {% if sel.ingredients %}
-      <table class="tbl">
-        <thead><tr><th style="width:48px;text-align:right">#</th><th>성분</th><th style="width:160px">구분</th></tr></thead>
-        <tbody>{% for r in sel.ingredients %}<tr><td class="n">{{ r.order }}</td><td>{{ r.ingredient }}</td><td class="faint small">{{ r.section }}</td></tr>{% endfor %}</tbody>
-      </table>
+      {% set secs = sel.ingredients|map(attribute='section')|unique|list %}
+      {% set hit = (ing or '')|trim %}
+      <div class="inci" data-inci>
+        <div class="inci-bar">
+          {% if secs|length > 1 %}
+          <div class="row" role="radiogroup" aria-label="구성품">
+            <label class="chip"><input type="radio" name="inci-sec" value="" checked><span>전체 {{ sel.ingredients|length }}</span></label>
+            {% for s in secs %}<label class="chip"><input type="radio" name="inci-sec" value="{{ s }}"><span>{{ s or '구분 없음' }} {{ sel.ingredients|selectattr('section', 'equalto', s)|list|length }}</span></label>{% endfor %}
+          </div>
+          {% else %}<span class="faint small">{{ sel.ingredients|length }}개 · 전성분 순서</span>{% endif %}
+          <button class="btn btn-sm" type="button" data-inci-copy>INCI 복사</button>
+        </div>
+        {% for s in secs %}
+        <section class="inci-sec" data-sec="{{ s }}">
+          {% if secs|length > 1 %}<h4 class="inci-head">{{ s or '구분 없음' }}</h4>{% endif %}
+          <ol class="inci-list">{% for r in sel.ingredients if r.section == s %}<li class="{{ 'hit' if hit and hit in r.ingredient }}"><span class="n">{{ r.order }}</span><span class="v">{{ r.ingredient }}</span></li>{% endfor %}</ol>
+        </section>
+        {% endfor %}
+      </div>
       {% else %}<div class="empty">전성분이 아직 없어요.</div>{% endif %}
     {% elif sel.tab == 'notice' %}
       {% for t in sel.notice %}
