@@ -544,7 +544,9 @@ def analyze_reviews(chat_fn: Callable, conf: AIConfig, product: dict, reviews: l
     head = (_product_facts(product) + "\n"
             f"저장된 리뷰 {len(reviews)}개 중 {used}개를 넣었습니다"
             f" ({stats.get('oldest') or '?'} - {stats.get('latest') or '?'})."
-            + (f" 평점 분포: {dist}." if dist else "") + "\n\n")
+            + (f" 표본의 평점 분포: {dist}." if dist else "")
+            + " 이 리뷰는 낮은 평점을 일부러 더 모은 표본이라 분포가 실제와 다릅니다."
+              " 전체 만족도는 위 사이트 평점으로 보고, 표본 분포나 평균으로 판단하지 마세요.\n\n")
     progress(f"리뷰 {used}개 읽는 중")
     out = chat_fn([{"role": "system", "content": "당신은 화장품 제형 연구원을 돕는 리뷰 분석가입니다. 한국어로 답합니다."},
                    {"role": "user", "content": head + prompt + "\n\nReviews:\n" + text}])

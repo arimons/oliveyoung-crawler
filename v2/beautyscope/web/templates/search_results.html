@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} · 상품 수집기{% endblock %}
+{% block body %}
+<section class="card">
+  <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">{{ label }} <span class="faint small">{{ site_names.get(job.site, job.site) }} · {{ rows|length }}개</span></h2>
+    <a class="btn btn-sm" href="{{ u('/collect') }}">← 수집으로</a>
+  </div>
+  <p class="hint">검색 결과는 상품 DB에 넣지 않아요. 고른 상품만 수집해서 DB에 담아요.</p>
+  {% if not rows %}<div class="empty">찾은 상품이 없어요.</div>{% else %}
+  <form method="post" action="{{ u('/search/' ~ job.id ~ '/collect') }}">
+    <table class="tbl search-results">
+      <thead><tr><th style="width:36px"></th><th style="width:64px"></th><th>상품</th><th style="width:110px;text-align:right">가격</th><th style="width:120px;text-align:right">평점 · 리뷰</th><th style="width:110px"></th></tr></thead>
+      <tbody>{% for r in rows %}
+        <tr>
+          <td>{% if not r.in_db %}<input type="checkbox" name="pick" value="{{ r.url or r.product_id }}" aria-label="{{ r.name }} 고르기">{% endif %}</td>
+          <td>{% if r.image_url %}<img class="thumb" style="width:48px;height:48px" src="{{ r.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</td>
+          <td><div>{{ r.name or r.product_id }}</div><div class="faint small">{{ r.brand }}{% if r.sponsored %} · 광고{% endif %} · <span class="mono">{{ r.product_id }}</span></div></td>
+          <td class="num" style="text-align:right">{{ '{:,}'.format(r.price) if r.price is not none else '-' }} {{ r.currency }}</td>
+          <td class="num" style="text-align:right">{{ r.rating if r.rating is not none else '-' }}{% if r.review_count %} · {{ '{:,}'.format(r.review_count) }}{% endif %}</td>
+          <td>{% if r.in_db %}<a class="small" href="{{ u('/products/' ~ job.site ~ '/' ~ (r.product_id|urlencode)) }}">DB에 있음 →</a>{% endif %}</td>
+        </tr>{% endfor %}</tbody>
+    </table>
+    <div class="row" style="margin-top:12px">
+      <label class="chip"><input type="checkbox" name="images" value="1" checked><span>상세 이미지 · 사진</span></label>
+      <label class="chip"><input type="checkbox" name="reviews" value="1" checked><span>리뷰</span></label>
+      <button class="btn btn-primary" type="submit">고른 상품 수집</button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

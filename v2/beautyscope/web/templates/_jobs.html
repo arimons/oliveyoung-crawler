@@ -39,10 +39,10 @@
       <span class="badge site">{{ site_names.get(j.site, j.site) }}</span>
       {% if j.pid and j.pid != j.label %}<span class="mono">{{ j.pid }}</span>{% endif %}
       <span class="mono">{{ (j.created_at or '')[5:16] }}</span>
-      {% if j.created_by %}<span>{{ j.created_by }}</span>{% endif %}
+      {% if is_admin and j.created_by %}<span title="요청한 사람 (관리자에게만 보임)">{{ j.created_by }}</span>{% endif %}
       {% if j.status == 'done' and j.kind == 'collect' and j.pid %}<a class="job-link" href="{{ u('/products/' ~ j.site ~ '/' ~ (j.pid|urlencode)) }}">상품 보기 →</a>{% endif %}
       {% if j.status == 'done' and j.kind == 'analyze' %}<a class="job-link" href="{{ u('/report/' ~ j.site ~ '/' ~ (j.target|urlencode)) }}">보고서 →</a>{% endif %}
-      {% if j.status == 'done' and j.kind == 'search' %}<a class="job-link" href="{{ u('/products?fsite=' ~ j.site) }}">DB에서 보기 →</a>{% endif %}
+      {% if j.status == 'done' and j.kind == 'search' %}<a class="job-link" href="{{ u('/search/' ~ j.id) }}">결과 보기 →</a>{% endif %}
     </div>
   </li>
 {% endfor %}

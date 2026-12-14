@@ -182,6 +182,35 @@ class WebPages(unittest.TestCase):
         self.assertNotIn("검색 결과로만 담긴 상품", html)
         self.assertIn(">다시 수집</button>", html)
 
+    def test_search_results_page_and_pick_collect(self):
+        q = JobQueue(self.db)
+        jid = q.add("search", "amazon", "serum", {"limit": 2})
+        rows = [{"site": "amazon", "product_id": "B000NEW001", "url": "https://www.amazon.com/dp/B000NEW001",
+                 "name": "New Serum", "brand": "Brand", "price": 30.0, "currency": "USD", "rating": 4.5,
+                 "review_count": 120, "image_url": "", "sponsored": True}]
+        q.finish(jid, "done", "완료", rows)
+        html = self.c.get(f"/search/{jid}").text
+        self.assertIn("New Serum", html)
+        self.assertIn("광고", html)
+        self.assertIsNone(Store(self.db).get_product("amazon", "B000NEW001"))    # 검색 결과는 DB에 넣지 않는다
+        self.c.post(f"/search/{jid}/collect", data={"pick": ["https://www.amazon.com/dp/B000NEW001", "https://evil/x"],
+                                                     "images": "1"}, headers={"X-SM-User": "%ED%99%8D%EA%B8%B8%EB%8F%99"})
+        jobs = [j for j in q.recent(5, ("collect",))]
+        self.assertEqual([j["target"] for j in jobs], ["https://www.amazon.com/dp/B000NEW001"])   # 결과에 없던 주소는 무시
+        self.assertEqual(jobs[0]["created_by"], "홍길동")
+
+    def test_requester_only_for_admin(self):
+        JobQueue(self.db).add("collect", "oliveyoung", "A0001", {}, "홍길동")
+        self.assertNotIn("홍길동", self.c.get("/jobs?lane=net").text)
+        self.assertIn("홍길동", self.c.get("/jobs?lane=net", headers={"X-SM-Admin": "1"}).text)
+        self.assertNotIn("수집 요청: 홍길동", self.c.get("/products/oliveyoung/A0001").text)
+        self.assertIn("수집 요청: 홍길동", self.c.get("/products/oliveyoung/A0001", headers={"X-SM-Admin": "1"}).text)
+
+    def test_review_tab_shows_site_rating(self):
+        html = self.c.get("/products/oliveyoung/A0001?tab=reviews").text
+        self.assertIn('class="review-score num">4.8<', html)                     # 사이트 평점(저장 리뷰 평균 아님)
+        self.assertIn("표본", html)
+
     def test_ingredients_tab(self):
         html = self.c.get("/products/oliveyoung/A0001?tab=ingredients&ing=나이아신").text
         self.assertIn('class="inci-list"', html)

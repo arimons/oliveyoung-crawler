@@ -89,6 +89,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     def render(request: Request, name: str, nav: str, **ctx) -> HTMLResponse:
         base = _prefix(request)
+        ctx.setdefault("is_admin", is_admin(request))
         ctx.update(request=request, nav=nav, base=base, embedded=bool(request.headers.get("x-forwarded-prefix")),
                    u=lambda path="": base + path, static_v=_static_version())
         return templates.TemplateResponse(request, name, ctx)
@@ -97,7 +98,13 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return RedirectResponse(_prefix(request) + path, status_code=303)
 
     def who(request: Request) -> str:
-        return (request.headers.get("x-sm-user") or "")[:80]
+        """요청한 사람. SM 이 로그인 사용자를 X-SM-User(퍼센트 인코딩)로 넘긴다. 수집기는 루프백에서만 받으므로 믿는다."""
+        from urllib.parse import unquote
+        return unquote(request.headers.get("x-sm-user") or "")[:80]
+
+    def is_admin(request: Request) -> bool:
+        """SM 관리자(소유자 경로 또는 관리자 역할)만 요청자를 본다. SM 이 X-SM-Admin: 1 로 알려 준다."""
+        return request.headers.get("x-sm-admin") == "1"
 
     def site_status() -> list[dict]:
         s = store()
@@ -195,6 +202,31 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
                   {"limit": max(1, min(limit, 100)), "ranking": bool(ranking)}, who(request))
         return go(request, "/collect")
 
+    @app.get("/search/{job_id}", response_class=HTMLResponse)
+    def search_results(request: Request, job_id: int):
+        job = queue.get(job_id)
+        if not job or job["kind"] != "search":
+            raise HTTPException(404, "검색 작업이 없어요.")
+        rows = job.get("result") if isinstance(job.get("result"), list) else []
+        s = store()
+        for r in rows:
+            r["in_db"] = bool(s.get_product(job["site"], r.get("product_id", "")))
+        label = "랭킹" if (job.get("params") or {}).get("ranking") else f"'{job['target']}' 검색"
+        return render(request, "search_results.html", "collect", job=job, rows=rows, label=label, site_names=SITE_NAMES)
+
+    @app.post("/search/{job_id}/collect")
+    def search_collect(request: Request, job_id: int, pick: list[str] = Form([]), images: str = Form(""),
+                       reviews: str = Form("")):
+        job = queue.get(job_id)
+        if not job or job["kind"] != "search":
+            raise HTTPException(404, "검색 작업이 없어요.")
+        allowed = {r.get("url") or r.get("product_id") for r in (job.get("result") or []) if isinstance(r, dict)}
+        params = {"images": bool(images), "reviews": bool(reviews), "review_max": 250, "review_sort": "balanced", "since": ""}
+        for t in dict.fromkeys(pick):
+            if t in allowed:                       # 그 검색 결과에 있던 상품만
+                queue.add("collect", job["site"], t[:500], params, who(request))
+        return go(request, "/collect")
+
     @app.post("/cooldown/{site}/clear")
     def cooldown_clear(request: Request, site: str):
         _check_site(site)
@@ -202,6 +234,20 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return go(request, "/collect")
 
     # ── DB (상품 목록 + 상세) ────────────────────────
+    def last_collect(site: str, pid: str) -> dict:
+        """이 상품을 마지막으로 수집 요청한 사람과 때(관리자 화면용). 없으면 빈 dict."""
+        for j in queue.recent(300, ("collect",)):
+            if j.get("site") != site or not j.get("created_by"):
+                continue
+            target = j.get("target") or ""
+            try:
+                found = target == pid or ops.product_id_of(site, target) == pid
+            except Exception:  # noqa: BLE001 - 번호를 못 뽑는 옛 입력은 건너뛴다
+                found = False
+            if found:
+                return {"by": j["created_by"], "at": j.get("finished_at") or j.get("created_at") or ""}
+        return {}
+
     def product_context(site: str, pid: str, tab: str, page: int = 1) -> dict:
         s = store()
         p = s.get_product(site, pid)
@@ -229,6 +275,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
             "ingredients": analyze.split_ingredients(p.get("ingredients") or ""),
             "notice": p.get("notice") or [],
             "has_image_analysis": bool(queue.latest_analysis(site, pid, "image")),
+            "requested": last_collect(site, pid),
             "reviews": all_reviews[(page - 1) * per: page * per], "page": page,
             "pages": max(1, -(-len(all_reviews) // per)),
             "img_analysis": queue.latest_analysis(site, pid, "image"),

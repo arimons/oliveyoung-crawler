@@ -282,9 +282,10 @@ class Runner:
             items = ad.ranking(limit=int(p.get("limit") or 20))
         else:
             items = ad.search(job["target"], limit=int(p.get("limit") or 20))
-        for it in items:
-            ad.store.upsert_product(it)
-        rows = [{"site": it.site, "product_id": it.product_id, "name": it.name, "brand": it.brand} for it in items]
+        # 검색 결과는 상품 DB에 넣지 않는다(2026-12-14 사용자 결정). 고른 것만 수집해 DB에 담는다.
+        rows = [{"site": it.site, "product_id": it.product_id, "url": it.url, "name": it.name, "brand": it.brand,
+                 "price": it.price, "currency": it.currency, "rating": it.rating, "review_count": it.review_count,
+                 "image_url": it.image_url, "sponsored": bool((it.extra or {}).get("sponsored"))} for it in items]
         return rows, f"완료 · {len(rows)}개 찾음"
 
     def do_analyze(self, job: dict):

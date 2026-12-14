@@ -75,6 +75,7 @@
           <a class="btn btn-sm" href="{{ base_url }}/export.zip">내려받기 (zip)</a>
           {% with has_image_analysis=sel.has_image_analysis, b_site=sel.site, b_pid=sel.pid %}{% include "_pptx_button.html" %}{% endwith %}
         </div>
+        {% if is_admin and sel.requested %}<p class="hint" title="관리자에게만 보임">수집 요청: {{ sel.requested.by }} · {{ sel.requested.at }}</p>{% endif %}
         {% if not_collected %}<p class="hint">검색 결과로만 담긴 상품이에요. 상세 이미지·사진·전성분·리뷰는 아직 받지 않았어요. '수집하기'를 누르면 받아요.</p>{% endif %}
       </div>
     </div>
@@ -134,9 +135,10 @@
       {% if st.review_count %}
       <div class="review-summary">
         <div class="review-kpi">
-          <div class="review-score num">{{ st.avg_rating }}</div>
-          <div class="review-score-sub">저장된 리뷰 <b class="num">{{ st.review_count }}</b>개</div>
-          <div class="faint small mono">{{ st.oldest }} - {{ st.latest }}</div>
+          <div class="review-score num">{{ sel.p.rating if sel.p.rating is not none else '-' }}</div>
+          <div class="review-score-sub">사이트 평점{% if sel.p.review_count %} · 리뷰 <b class="num">{{ '{:,}'.format(sel.p.review_count) }}</b>개{% endif %}</div>
+          <div class="faint small">저장한 리뷰 <b class="num">{{ st.review_count }}</b>개 <span class="mono">{{ st.oldest }} - {{ st.latest }}</span></div>
+          <div class="faint small">아래 분포는 낮은 평점을 일부러 더 모은 표본이라 실제 별점 비율과 달라요.</div>
         </div>
         <div class="bars">
           {% for star in [5, 4, 3, 2, 1] %}{% set n = st.rating_dist.get(star, 0) %}

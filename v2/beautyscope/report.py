@@ -55,10 +55,10 @@ def build_markdown(product: dict, stats: dict, image_analysis: dict | None, revi
     out += ["## 리뷰 AI 분석", ""]
     if stats.get("review_count"):
         dist = ", ".join(f"{k}점 {v}" for k, v in (stats.get("rating_dist") or {}).items())
-        out += [f"- 저장된 리뷰 {stats['review_count']}개, 평균 {stats.get('avg_rating') or '-'}점"
+        out += [f"- 저장된 리뷰 {stats['review_count']}개 (낮은 평점을 일부러 더 모은 표본이라 평균은 싣지 않음, 사이트 평점은 위)"
                 f" ({stats.get('oldest') or '?'} - {stats.get('latest') or '?'})"]
         if dist:
-            out += [f"- 평점 분포: {dist}"]
+            out += [f"- 저장한 리뷰의 평점 분포(표본): {dist}"]
         out += [""]
     if review_analysis:
         m = review_analysis.get("meta") or {}
