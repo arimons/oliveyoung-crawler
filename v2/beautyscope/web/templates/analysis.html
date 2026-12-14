@@ -55,7 +55,8 @@
         </div>
       </div>
       <div class="facts">
-        <span>상세 이미지 <b class="num">{{ sel.merged|length or sel.pieces|length }}</b>장 · 상품 사진 <b class="num">{{ sel.gallery|length }}</b>장 (함께 분석)</span>
+        {% set n_detail = sel.merged|length or sel.pieces|length %}
+        <span>이미지 {% if sel.gallery %}상품 사진 <b class="num">{{ sel.gallery|length }}</b>장{% endif %}{% if sel.gallery and n_detail %} · {% endif %}{% if n_detail %}상세 페이지 <b class="num">{{ n_detail }}</b>장{% endif %}{% if not sel.gallery and not n_detail %}<b class="num">0</b>장{% endif %}</span>
         <span>저장된 리뷰 <b class="num">{{ sel.stats.review_count }}</b>개</span>
         <span>전성분 <b class="num">{{ sel.ingredients|length }}</b>개</span>
       </div>

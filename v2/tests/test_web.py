@@ -216,6 +216,17 @@ class WebPages(unittest.TestCase):
         self.assertIn('class="review-score num">4.8<', html)                     # 사이트 평점(저장 리뷰 평균 아님)
         self.assertIn("표본", html)
 
+    def test_one_image_tab_without_detail_wording_for_western_sites(self):
+        html = self.c.get("/products/oliveyoung/A0001").text
+        self.assertIn("이미지 · 영상 1", html)
+        self.assertIn('alt="상세 페이지 1"', html)
+        self.assertIn(">상품 정보<", html)
+        self.assertNotIn("정보 고시", html)
+        self.assertNotIn("사진 · 영상", html)
+        html = self.c.get("/products/sephora/P99?tab=gallery").text           # 예전 탭 주소도 이미지 탭으로
+        self.assertIn("받아 둔 이미지가 없어요", html)
+        self.assertNotIn("상세 이미지", html)
+
     def test_ingredients_tab(self):
         html = self.c.get("/products/oliveyoung/A0001?tab=ingredients&ing=나이아신").text
         self.assertIn('class="inci-list"', html)

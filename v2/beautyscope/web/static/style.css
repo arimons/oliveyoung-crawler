@@ -526,4 +526,5 @@ details.prompt[open] summary::before { content: "▾"; }
 .inci-list .n { flex: 0 0 2.2em; text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; }
 .inci-list .v { min-width: 0; overflow-wrap: anywhere; }
 .inci-list li.hit .v { color: var(--accent); font-weight: 600; }
-
+.img-head { margin: 18px 0 8px; font-size: var(--fs-title); }
+.img-head:first-child { margin-top: 0; }

@@ -265,10 +265,10 @@ class Runner:
             result.update(reviews_got=got, reviews_added=added, reviews_before=known,
                           reviews_stop=getattr(ad, "last_review_stop", ""))
         parts = [f"전성분 {'있음' if result['ingredients'] else '없음'}"]
-        if "pieces_ok" in result:
-            parts.append(f"상세 이미지 {result['pieces_ok']}장")
         if result.get("gallery_ok"):
             parts.append(f"사진 {result['gallery_ok']}장")
+        if result.get("pieces_ok"):                      # 상세 페이지는 한국 사이트에만 있어 0장이면 쓰지 않는다
+            parts.append(f"상세 페이지 {result['pieces_ok']}장")
         if "reviews_added" in result:
             stop = result.get("reviews_stop")
             parts.append(f"새 리뷰 {result['reviews_added']}개" + (f" ({stop})" if stop else ""))

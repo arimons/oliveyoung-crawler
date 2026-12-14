@@ -294,7 +294,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
     def product_page(request: Request, site: str, pid: str, tab: str = "images", page: int = 1,
                      q: str = "", fsite: str = "", ing: str = ""):
         _check_site(site); _check_pid(pid)
-        tab = tab if tab in ("images", "gallery", "ingredients", "notice", "reviews", "ai") else "images"
+        tab = "images" if tab == "gallery" else tab          # 예전 '사진 · 영상' 탭 주소는 합친 이미지 탭으로
+        tab = tab if tab in ("images", "ingredients", "notice", "reviews", "ai") else "images"
         items = store().list_products(q=q.strip(), site=fsite if fsite in ADAPTERS else "", ingredient=ing.strip())
         ctx = product_context(site, pid, tab, max(1, page))
         return render(request, "products.html", "products", items=items, q=q, fsite=fsite, ing=ing, sel=ctx)
