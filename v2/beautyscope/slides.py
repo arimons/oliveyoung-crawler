@@ -199,7 +199,7 @@ def build_slides(product: dict, image_md: str, review_md: str) -> list[dict]:
     review_key = next((k for k in rev if k.startswith("슬라이드 요약")), None)
     review_lines = [x for x in _lines(rev.get(review_key, "")) if x] if review_key else []
     notes = "\n\n".join(x for x in (
-        "[상세 이미지 AI 분석]\n" + image_md if image_md else "",
+        "[이미지 AI 분석]\n" + image_md if image_md else "",
         "[리뷰 AI 분석]\n" + review_md if review_md else "") if x)
 
     out = []
@@ -404,7 +404,7 @@ def build_pptx(template: str | Path, product: dict, image_md: str, review_md: st
     if not path.exists():
         raise SlideError(f"PPT 양식 파일이 서버에 없어요 ({path}). 양식을 그 자리에 두거나 beautyscope.json 의 slides.template 을 고쳐 주세요.")
     if not image_md:
-        raise SlideError("상세 이미지 AI 분석을 먼저 해 주세요. 초안의 칸은 그 결과로 채워요.")
+        raise SlideError("이미지 AI 분석을 먼저 해 주세요. 초안의 칸은 그 결과로 채워요.")
     shapes = {**SHAPES, **(shapes or {})}
     prs = Presentation(str(path))
     n = len(prs.slides)

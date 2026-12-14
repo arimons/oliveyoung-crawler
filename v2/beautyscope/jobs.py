@@ -311,7 +311,7 @@ class Runner:
             text, meta = ai.analyze_reviews(chat, conf, product, reviews, analyze.stats(store, site, pid),
                                             prompt, progress)
         aid = self.q.add_analysis(site, pid, kind, conf.model, prompt, text, meta)
-        label = "상세 이미지" if kind == "image" else "리뷰"
+        label = "이미지" if kind == "image" else "리뷰"
         return {"analysis_id": aid, "site": site, "product_id": pid, "kind": kind}, f"완료 · {label} 분석 저장"
 
 

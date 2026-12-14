@@ -43,7 +43,7 @@ def build_markdown(product: dict, stats: dict, image_analysis: dict | None, revi
             f" (리뷰 {p.get('review_count') if p.get('review_count') is not None else '-'}개)",
             f"- 수집: {p.get('updated_at') or '-'}", ""]
 
-    out += ["## 상세 이미지 AI 분석", ""]
+    out += ["## 이미지 AI 분석 (상품 사진·상세 이미지)", ""]
     if image_analysis:
         m = image_analysis.get("meta") or {}
         src = {"detail": "상세 이미지", "gallery": "상품 사진", "gallery+detail": "상품 사진·상세 이미지"}.get(m.get("source"), "이미지")

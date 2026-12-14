@@ -9,7 +9,7 @@
   <li class="job">
     <div class="job-top">
       <span class="badge {{ status_tone[j.status] }}">{% if j.status == 'running' %}<span class="dot"></span>{% endif %}{{ status_names[j.status] }}</span>
-      <span class="job-kind">{{ kind_names.get(j.kind, j.kind) }}{% if j.kind == 'analyze' %} · {{ '상세 이미지' if p.get('kind') == 'image' else '리뷰' }}{% endif %}</span>
+      <span class="job-kind">{{ kind_names.get(j.kind, j.kind) }}{% if j.kind == 'analyze' %} · {{ '이미지' if p.get('kind') == 'image' else '리뷰' }}{% endif %}</span>
       {% if j.status in ('queued', 'running') %}
       <form class="inline job-cancel" method="post" action="{{ u('/jobs/' ~ j.id ~ '/cancel') }}">
         <input type="hidden" name="back" value="{{ '/analysis' if lane == 'ai' else '/collect' }}">
