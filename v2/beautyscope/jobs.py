@@ -284,7 +284,8 @@ class Runner:
             items = ad.search(job["target"], limit=int(p.get("limit") or 20))
         # 검색 결과는 상품 DB에 넣지 않는다(2026-12-14 사용자 결정). 고른 것만 수집해 DB에 담는다.
         rows = [{"site": it.site, "product_id": it.product_id, "url": it.url, "name": it.name, "brand": it.brand,
-                 "price": it.price, "currency": it.currency, "rating": it.rating, "review_count": it.review_count,
+                 "price": it.price, "currency": it.currency,
+                 "rating": round(it.rating, 2) if isinstance(it.rating, float) else it.rating, "review_count": it.review_count,
                  "image_url": it.image_url, "sponsored": bool((it.extra or {}).get("sponsored"))} for it in items]
         return rows, f"완료 · {len(rows)}개 찾음"
 

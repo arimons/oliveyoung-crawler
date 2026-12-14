@@ -62,3 +62,40 @@ class ImageChunksTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnalyzeBothSourcesTest(unittest.TestCase):
+    def test_gallery_and_detail_are_analysed_together(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "pieces").mkdir()
+            (folder / "gallery").mkdir()
+            Image.new("RGB", (800, 1500), "white").save(folder / "pieces" / "001.jpg")
+            for i in range(3):
+                Image.new("RGB", (1000, 1000), (200, 50 * i, 50)).save(folder / "gallery" / f"{i:03d}.jpg")
+            (folder / "images.json").write_text(json.dumps({
+                "pieces": [{"file": "pieces/001.jpg"}],
+                "gallery": [{"file": f"gallery/{i:03d}.jpg"} for i in range(3)]}), encoding="utf-8")
+            seen = []
+
+            def chat(messages, max_tokens=4000):
+                seen.append(sum(1 for c in messages[0]["content"] if isinstance(c, dict) and c.get("type") == "image_url"))
+                return "## 1. 슬라이드 제목\n제목"
+
+            conf = ai.AIConfig(base_url="x", model="m", images_per_call=6)
+            _, meta = ai.analyze_images(chat, conf, {"name": "세럼"}, folder, "지시문")
+        self.assertEqual(meta["source"], "gallery+detail")
+        self.assertEqual((meta["photos"], meta["chunks"]), (3, 4))       # 사진 3장 + 상세 1장
+        self.assertEqual(seen, [4])
+
+    def test_gallery_only(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "gallery").mkdir()
+            Image.new("RGB", (900, 900), "white").save(folder / "gallery" / "001.jpg")
+            (folder / "images.json").write_text(json.dumps({"pieces": [], "gallery": [{"file": "gallery/001.jpg"}]}))
+            _, meta = ai.analyze_images(lambda m, max_tokens=4000: "ok", ai.AIConfig(base_url="x", model="m"),
+                                        {}, folder, "지시문")
+        self.assertEqual((meta["source"], meta["chunks"]), ("gallery", 1))

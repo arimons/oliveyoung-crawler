@@ -67,7 +67,7 @@ DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래
 - 인용은 원문을 고치지 말고 짧게 자릅니다.
 - 표는 쓰지 말고, 요청한 내용 밖의 제안이나 질문은 하지 마세요."""
 
-DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상세 페이지 이미지와 전성분을 읽고,
+DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상품 사진(캐러셀)·상세 페이지 이미지와 전성분을 읽고,
 신제품 커미티 슬라이드 한 장(제품 하나)의 칸을 채울 글을 쓰세요. 1-5절은 슬라이드 칸에 그대로 붙이므로 정해진 줄 수를 지키고,
 6절은 슬라이드 밖 부록입니다. 여러 제품을 묶어 파는 상품이면 3-4절을 제품마다 나눠 쓰세요.
 
@@ -111,7 +111,7 @@ DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상세 
 - 표는 쓰지 마세요. 해당 내용이 없는 절은 "정보 없음"이라고만 쓰세요."""
 
 # 이미지 묶음이 여러 개일 때 묶음마다 먼저 하는 일. 마지막 정리는 사용자의 프롬프트로 한다.
-NOTE_PROMPT = """다음 이미지들은 한 화장품의 상품 상세 페이지를 위에서 아래로 자른 것 중 {part}번째 묶음({total}개 중)입니다.
+NOTE_PROMPT = """다음 이미지들은 한 화장품의 상품 사진(캐러셀)과 상세 페이지를 위에서 아래로 자른 조각 가운데 {part}번째 묶음({total}개 중)입니다.
 이 묶음에 보이는 문구 가운데 아래에 해당하는 것을 빠짐없이, 보이는 그대로 옮겨 적으세요.
 - 메인 카피·슬로건, 핵심 컨셉
 - 임상·효능 수치와 그 조건(측정 시점, 시험 방식, 대상 수, 시험 기관, 각주의 작은 글씨까지)
@@ -135,6 +135,8 @@ class AIConfig:
     chunk_height: int = 2000         # 조각 최대 높이(px). GPT 긴 변 한도 2048 바로 아래
     overlap: int = 120               # 경계를 못 찾아 그냥 자를 때만 겹치는 높이
     max_chunks: int = 200            # 상품 하나에서 보낼 최대 조각 수 (안전장치)
+    gallery_max: int = 12            # 함께 분석할 상품 사진(캐러셀) 최대 장 수
+    gallery_side: int = 1500         # 상품 사진 긴 변(px)
     review_chars: int = 45000        # 리뷰 분석에 넣을 최대 글자 수
     max_tokens: int = 4000
     report_max_tokens: int = 16000   # 상세 이미지 분석의 마지막 정리. 묶음 상품은 제품마다 칸을 채워 길다
@@ -415,17 +417,16 @@ def image_chunks(files: list[Path], width: int = 1000, max_height: int = 2000, o
         yield buf
 
 
-def image_files(folder: Path) -> tuple[list[Path], str]:
-    """분석할 그림: 상세 이미지 조각(화면 순서)이 있으면 그것, 없으면 상품 사진 갤러리."""
+def image_files(folder: Path) -> tuple[list[Path], list[Path]]:
+    """분석할 그림: (상세 이미지 조각(화면 순서), 상품 사진(캐러셀)). 둘 다 분석한다(2026-12-14 사용자 요청).
+    예전에는 상세 조각이 있으면 사진을 건너뛰었는데, 아마존·세포라는 캐러셀 사진에 핵심 소구가 많다."""
     manifest = folder / "images.json"
     if not manifest.exists():
-        return [], ""
+        return [], []
     m = json.loads(manifest.read_text(encoding="utf-8"))
     pieces = [folder / r["file"] for r in m.get("pieces") or [] if r.get("file")]
-    if pieces:
-        return [p for p in pieces if p.exists()], "detail"
     gallery = [folder / r["file"] for r in m.get("gallery") or [] if r.get("file")]
-    return [p for p in gallery if p.exists()], "gallery"
+    return [p for p in pieces if p.exists()], [p for p in gallery if p.exists()]
 
 
 def _gallery_images(files: list[Path], side: int, limit: int) -> list:
@@ -469,15 +470,16 @@ def _product_facts(product: dict) -> str:
 
 def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Path, prompt: str,
                    progress: Callable[[str], None] = lambda _t: None) -> tuple[str, dict]:
-    files, source = image_files(folder)
-    if not files:
-        raise ValueError("받아 둔 이미지가 없어요. 수집에서 '상세 이미지'를 켜고 먼저 받아 주세요.")
+    detail, gallery = image_files(folder)
+    if not detail and not gallery:
+        raise ValueError("받아 둔 이미지가 없어요. 수집에서 '상세 이미지 · 사진'을 켜고 먼저 받아 주세요.")
     progress("이미지 자르는 중")
-    if source == "detail":
-        cuts: dict = {}
-        chunks = list(image_chunks(files, conf.image_width, conf.chunk_height, conf.overlap, conf.max_chunks, cuts))
-    else:
-        chunks = _gallery_images(files, max(conf.image_width, conf.chunk_height), conf.max_chunks)
+    photos = _gallery_images(gallery, conf.gallery_side, min(conf.gallery_max, conf.max_chunks))   # 캐러셀 먼저
+    cuts: dict = {}
+    pieces = list(image_chunks(detail, conf.image_width, conf.chunk_height, conf.overlap,
+                               max(0, conf.max_chunks - len(photos)), cuts)) if detail and len(photos) < conf.max_chunks else []
+    chunks = photos + pieces
+    source = "+".join(x for x, n in (("gallery", photos), ("detail", pieces)) if n)
     if not chunks:
         raise ValueError("이미지를 열지 못했어요.")
     n = max(1, conf.images_per_call)
@@ -485,9 +487,9 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     head = _product_facts(product) + "\n\n"
     ings = " ".join((product.get("ingredients") or "").split())
     tail = f"\n\n[전성분]\n{ings}" if ings else "\n\n[전성분]\n수집되지 않음"
-    meta = {"source": source, "files": len(files), "chunks": len(chunks), "calls": 0,
-            "truncated": len(chunks) >= conf.max_chunks}
-    if source == "detail":
+    meta = {"source": source, "files": len(detail) + len(gallery), "photos": len(photos), "chunks": len(chunks),
+            "calls": 0, "truncated": bool(cuts.get("truncated")) or len(chunks) >= conf.max_chunks}
+    if pieces:
         meta["cuts"] = {k: v for k, v in cuts.items() if k != "truncated"}
 
     def content(text: str, imgs: list) -> list[dict]:

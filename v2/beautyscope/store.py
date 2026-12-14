@@ -67,6 +67,8 @@ class Store:
     # ── 상품 ─────────────────────────────────────────
     def upsert_product(self, p: Product) -> None:
         d = p.to_dict()
+        if isinstance(d.get("rating"), float):
+            d["rating"] = round(d["rating"], 2)      # 세포라 리뷰 서비스는 4.781456… 처럼 준다
         old = self.get_product(p.site, p.product_id)
         if old:
             for col in DETAIL_COLUMNS:

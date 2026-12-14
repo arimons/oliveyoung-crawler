@@ -206,6 +206,11 @@ class WebPages(unittest.TestCase):
         self.assertNotIn("수집 요청: 홍길동", self.c.get("/products/oliveyoung/A0001").text)
         self.assertIn("수집 요청: 홍길동", self.c.get("/products/oliveyoung/A0001", headers={"X-SM-Admin": "1"}).text)
 
+    def test_rating_stored_with_two_decimals(self):
+        s = Store(self.db)
+        s.upsert_product(Product(site="sephora", product_id="P77", url="https://x/77", name="S", rating=4.781456953642384))
+        self.assertEqual(s.get_product("sephora", "P77")["rating"], 4.78)
+
     def test_review_tab_shows_site_rating(self):
         html = self.c.get("/products/oliveyoung/A0001?tab=reviews").text
         self.assertIn('class="review-score num">4.8<', html)                     # 사이트 평점(저장 리뷰 평균 아님)

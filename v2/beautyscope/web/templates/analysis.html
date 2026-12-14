@@ -55,7 +55,7 @@
         </div>
       </div>
       <div class="facts">
-        <span>상세 이미지 <b class="num">{{ sel.merged|length or sel.pieces|length }}</b>장{% if not sel.merged and not sel.pieces and sel.gallery %} (사진 <b class="num">{{ sel.gallery|length }}</b>장으로 분석){% endif %}</span>
+        <span>상세 이미지 <b class="num">{{ sel.merged|length or sel.pieces|length }}</b>장 · 상품 사진 <b class="num">{{ sel.gallery|length }}</b>장 (함께 분석)</span>
         <span>저장된 리뷰 <b class="num">{{ sel.stats.review_count }}</b>개</span>
         <span>전성분 <b class="num">{{ sel.ingredients|length }}</b>개</span>
       </div>
@@ -63,7 +63,7 @@
       <form method="post" action="{{ u('/analysis/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) }}">
         <div class="analysis-actions">
           <button class="btn btn-primary" type="submit" name="kind" value="both" {{ 'disabled' if not ai_conf.ready }}>둘 다 분석</button>
-          <button class="btn" type="submit" name="kind" value="image" {{ 'disabled' if not ai_conf.ready }}>상세 이미지만</button>
+          <button class="btn" type="submit" name="kind" value="image" {{ 'disabled' if not ai_conf.ready }}>이미지만</button>
           <button class="btn" type="submit" name="kind" value="review" {{ 'disabled' if not ai_conf.ready or not sel.stats.review_count }}>리뷰만</button>
           {% if ai_conf.model %}<span class="badge model-tag mono">{{ ai_conf.model }}</span>{% endif %}
         </div>

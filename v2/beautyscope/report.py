@@ -46,7 +46,7 @@ def build_markdown(product: dict, stats: dict, image_analysis: dict | None, revi
     out += ["## 상세 이미지 AI 분석", ""]
     if image_analysis:
         m = image_analysis.get("meta") or {}
-        src = "상세 이미지" if m.get("source") == "detail" else "상품 사진"
+        src = {"detail": "상세 이미지", "gallery": "상품 사진", "gallery+detail": "상품 사진·상세 이미지"}.get(m.get("source"), "이미지")
         out += [f"_{image_analysis['created_at']} · {image_analysis.get('model') or ''} · {src} 조각 {m.get('chunks', '?')}장_", "",
                 _demote_headings(_no_tilde(image_analysis["result"])), ""]
     else:
