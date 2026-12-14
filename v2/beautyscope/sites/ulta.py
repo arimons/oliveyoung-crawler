@@ -29,6 +29,9 @@ from .common import (balanced_plan, browser_capture_urls, dedupe, deep_find, emb
 
 log = logging.getLogger("beautyscope.ulta")
 
+# 2026-12-14: 짧은 시간에 여러 번 부르면 가끔 상품 대신 이 화면을 200 으로 보낸다. 그대로 읽으면 이름을 덮어쓴다.
+ERROR_PAGE_RE = re.compile(r"We can.{0,3}t load this page", re.I)
+PRODUCT_LD_RE = re.compile(r'"@type"\s*:\s*"Product"')
 PID_RE = re.compile(r"((?:pimprod|xlsimpprod)\d{4,12})", re.I)
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 PR_KEY_RE = re.compile(r"""(?:apiKey|api_key|apikey)["']?\s*[:=]\s*["'](""" + UUID + ")", re.I)
@@ -98,6 +101,9 @@ class Ulta(SiteAdapter):
         sku = self.sku_from(product_id) or str(self.config.get("sku") or "")
         src = product_id if product_id.startswith("http") else self.product_url(pid, sku)
         r = self.http.get(src, referer=self.base_url + "/")
+        if ERROR_PAGE_RE.search(r.text[:200_000]) and not PRODUCT_LD_RE.search(r.text):
+            save_debug(self.site, "product_error_page", r.text)
+            raise RuntimeError("얼타가 상품 대신 오류 화면('We can't load this page')을 보냈어요. 잠시 뒤 다시 수집해 주세요.")
         p = self.parse_product(pid, r.text, sku, url=src)
         if not p.name:
             save_debug(self.site, "product", r.text)

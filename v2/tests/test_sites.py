@@ -387,6 +387,19 @@ class LatestMacFixTest(unittest.TestCase):
 
 
 class UltaIngredientsTest(unittest.TestCase):
+    def test_error_page_is_not_read_as_product(self):
+        ulta = bare(Ulta)
+
+        class R:
+            text = "<html><head><title>Ulta Beauty</title></head><body><h1>We can’t load this page</h1></body></html>"
+
+        class Http:
+            def get(self, *a, **k): return R()
+
+        ulta.http = Http()
+        with self.assertRaises(RuntimeError):
+            ulta.product("https://www.ulta.com/p/pdrn-pink-peptide-serum-pimprod2053536?sku=2645357")
+
     def test_property_ingredients_rejoins_split_numbers(self):
         html = ('{"@type":"PropertyValue","name":"Skin Type","value":["Dry","Oily"]},'
                 '{"@type":"PropertyValue","name":"Product Ingredients","value":["Water"," Glycerin"," 1","2-Hexanediol"," Niacinamide"]}')

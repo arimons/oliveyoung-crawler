@@ -46,9 +46,25 @@ def images_root(db: str | Path, out_dir: str | Path | None = None) -> Path:
 
 
 def save_product(ad, target: str, details: bool = True):
+    """상품을 읽어 저장한다. 오류 화면을 상품으로 잘못 읽은 '껍데기'(가격·평점·리뷰 수·전성분·이미지가 모두 없음)가
+    이미 정보가 있는 상품을 덮어쓰려 하면 저장하지 않고 멈춘다(2026-12-14 얼타 오류 화면으로 이름이 덮어써진 일)."""
     p = ad.product(target, details=details)
+    old = ad.store.get_product(p.site, p.product_id)
+    if old and is_shell(p) and not is_shell_dict(old):
+        raise RuntimeError("사이트가 상품 정보 대신 빈 화면을 보낸 것 같아요(가격·평점·전성분·이미지가 모두 없음). "
+                           "저장된 정보를 지키려고 멈췄어요. 잠시 뒤 다시 수집해 주세요.")
     ad.store.upsert_product(p)
     return p
+
+
+def is_shell(p) -> bool:
+    return is_shell_dict(p.to_dict())
+
+
+def is_shell_dict(d: dict) -> bool:
+    extra = d.get("extra") or {}
+    return not any((d.get("price") is not None, d.get("rating") is not None, d.get("review_count"),
+                    d.get("ingredients"), d.get("detail_images"), extra.get("gallery_images")))
 
 
 def collect_images(ad, cfg: dict, db: str | Path, target: str, max_height: int = 65000,

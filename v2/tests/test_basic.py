@@ -741,3 +741,27 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShellProductGuardTest(unittest.TestCase):
+    def test_shell_does_not_overwrite_saved_product(self):
+        import tempfile
+        from beautyscope import ops
+        from beautyscope.models import Product
+        from beautyscope.store import Store
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(str(Path(d) / "t.db"))
+            store.upsert_product(Product(site="ulta", product_id="pimprod1", url="u", name="Serum", price=21.0, rating=4.0))
+
+            class Ad:
+                site = "ulta"
+                def __init__(self, p): self.p, self.store = p, store
+                def product(self, target, details=True): return self.p
+
+            shell = Product(site="ulta", product_id="pimprod1", url="u", name="We can't load this page")
+            with self.assertRaises(RuntimeError):
+                ops.save_product(Ad(shell), "pimprod1")
+            self.assertEqual(store.get_product("ulta", "pimprod1")["name"], "Serum")
+            ops.save_product(Ad(Product(site="ulta", product_id="pimprod1", url="u", name="Serum v2", price=22.0)), "pimprod1")
+            self.assertEqual(store.get_product("ulta", "pimprod1")["name"], "Serum v2")
+
