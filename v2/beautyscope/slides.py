@@ -50,7 +50,7 @@ def sections(md: str) -> dict[str, str]:
     out: dict[str, list[str]] = {}
     key = None
     for line in (md or "").splitlines():
-        m = re.match(r"^##\s+(?:(\d+)\.)?\s*(.*)$", line)
+        m = re.match(r"^#{2,4}\s+(?:(\d+)\.)?\s*(.*)$", line)   # AI 가 ## 대신 ### 로 쓸 때도 있다(2026-12-14 얼타)
         if m:
             key = m.group(1) or m.group(2).strip()
             out[key] = []
