@@ -289,8 +289,9 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     # ── AI 분석 · 보고서 ─────────────────────────────
     def prompts() -> dict:
-        return {"image": queue.setting("prompt_image", ai.DEFAULT_IMAGE_PROMPT),
-                "review": queue.setting("prompt_review", ai.DEFAULT_REVIEW_PROMPT)}
+        # 입력칸은 늘 기본 지시문(커미티 양식용)으로 연다. 화면에서 고친 지시문은 그 분석 한 번에만 쓰고 저장하지 않는다.
+        # 수집기는 팀 공용이라, 한 사람이 고친 글이 다른 사람의 다음 분석에 남지 않게 하기 위해서다(2026-12-14 사용자 결정).
+        return {"image": ai.DEFAULT_IMAGE_PROMPT, "review": ai.DEFAULT_REVIEW_PROMPT}
 
     @app.get("/analysis", response_class=HTMLResponse)
     def analysis_page(request: Request, sel: str = "", q: str = ""):
@@ -307,12 +308,6 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return render(request, "analysis.html", "analysis", items=items, q=q, sel=ctx, prompts=prompts(),
                       ai_conf=conf, jobs=decorate(queue.recent(20, ("analyze",))))
 
-    @app.post("/analysis/prompt/reset")
-    def prompt_reset(request: Request, kind: str = Form("image"), back: str = Form("")):
-        if kind in ("image", "review"):
-            queue.clear_setting(f"prompt_{kind}")   # 저장본을 지워 늘 현재 기본 지시문을 쓴다
-        return go(request, back if back.startswith("/") and not back.startswith("//") else "/analysis")
-
     @app.post("/analysis/{site}/{pid}")
     def analysis_run(request: Request, site: str, pid: str, kind: str = Form("both"),
                      prompt_image: str = Form(""), prompt_review: str = Form("")):
@@ -321,13 +316,9 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         for k in kinds:
             text = (prompt_image if k == "image" else prompt_review).strip()
             default = ai.DEFAULT_IMAGE_PROMPT if k == "image" else ai.DEFAULT_REVIEW_PROMPT
-            if text and _same_prompt(text, default):
-                # 입력칸에 미리 채워 둔 기본 지시문을 그대로 낸 것. 저장하면 나중에 기본값을 고쳐도 옛 글이 남는다
-                queue.clear_setting(f"prompt_{k}")
-                text = ""
-            elif text:
-                queue.set_setting(f"prompt_{k}", text)
-            queue.add("analyze", site, pid, {"kind": k, "prompt": text or prompts()[k]}, who(request))
+            if _same_prompt(text, default):
+                text = ""        # 기본 지시문 그대로면 작업에 글을 싣지 않고 실행 때의 기본값을 쓴다
+            queue.add("analyze", site, pid, {"kind": k, "prompt": text}, who(request))
         return go(request, f"/analysis?sel={quote(site)}:{quote(pid)}")
 
     def report_md(site: str, pid: str) -> str:

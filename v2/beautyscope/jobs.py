@@ -190,10 +190,6 @@ class JobQueue:
         with self._conn() as c:
             c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", (key, value))
 
-    def clear_setting(self, key: str) -> None:
-        with self._conn() as c:
-            c.execute("DELETE FROM settings WHERE key=?", (key,))
-
 
 # ── 일꾼 ──────────────────────────────────────────────
 class Runner:

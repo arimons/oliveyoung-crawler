@@ -74,28 +74,20 @@
             <div class="field">
               <div class="field-head">
                 <label for="pi">상세 이미지 분석 지시문</label>
-                <button class="btn btn-sm" type="submit" form="reset-prompt-image">처음대로</button>
+                <button class="btn btn-sm" type="button" onclick="var t=document.getElementById('pi');t.value=t.defaultValue">처음대로</button>
               </div>
               <textarea class="code" id="pi" name="prompt_image" rows="7">{{ prompts.image }}</textarea>
             </div>
             <div class="field">
               <div class="field-head">
                 <label for="pr">리뷰 분석 지시문</label>
-                <button class="btn btn-sm" type="submit" form="reset-prompt-review">처음대로</button>
+                <button class="btn btn-sm" type="button" onclick="var t=document.getElementById('pr');t.value=t.defaultValue">처음대로</button>
               </div>
               <textarea class="code" id="pr" name="prompt_review" rows="7">{{ prompts.review }}</textarea>
             </div>
           </div>
-          <p class="hint">고친 지시문은 다음 분석에도 그대로 쓰여요.</p>
+          <p class="hint">고친 지시문은 이번 분석에만 쓰이고 저장되지 않아요. 화면을 다시 열면 기본 지시문으로 돌아가요.</p>
         </details>
-      </form>
-      <form id="reset-prompt-image" method="post" action="{{ u('/analysis/prompt/reset') }}" hidden>
-        <input type="hidden" name="kind" value="image">
-        <input type="hidden" name="back" value="/analysis?sel={{ sel.site }}:{{ sel.pid|urlencode }}">
-      </form>
-      <form id="reset-prompt-review" method="post" action="{{ u('/analysis/prompt/reset') }}" hidden>
-        <input type="hidden" name="kind" value="review">
-        <input type="hidden" name="back" value="/analysis?sel={{ sel.site }}:{{ sel.pid|urlencode }}">
       </form>
     </section>
 
