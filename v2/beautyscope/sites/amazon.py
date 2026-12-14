@@ -72,25 +72,38 @@ class Amazon(SiteAdapter):
     # ── 검색 ─────────────────────────────────────────
     def search(self, keyword: str, limit: int = 20) -> list[Product]:
         r = self._get(f"{self.base_url}/s?k={quote(keyword)}")
-        soup = BeautifulSoup(r.text, "html.parser")
+        out = self.parse_search(r.text, limit)
+        if not out:
+            save_debug(self.site, "search", r.text)
+        return out
+
+    def parse_search(self, html: str, limit: int = 20) -> list[Product]:
+        """검색 결과 카드 → 상품. 카드에는 h2 가 둘일 수 있다(2026-12 확인): 작은 첫째(a-size-mini)는 브랜드,
+        둘째(a-text-normal)가 제품명. 예전처럼 h2 하나면 그것이 제품명. 광고 카드는 extra.sponsored 로 표시."""
+        soup = BeautifulSoup(html, "html.parser")
         out = []
         for card in soup.select('div[data-component-type="s-search-result"][data-asin]'):
             asin = card.get("data-asin")
             if not asin:
                 continue
-            h2 = card.find("h2")
+            h2s = card.find_all("h2")
+            title = next((h for h in h2s if "a-text-normal" in (h.get("class") or [])), h2s[-1] if h2s else None)
+            brand = next((h for h in h2s if h is not title and "a-size-mini" in (h.get("class") or [])), None)
+            aria = (title.get("aria-label") or "") if title else ""
             price = card.select_one(".a-price .a-offscreen")
             img = card.select_one("img.s-image")
             stars = card.select_one("i[class*=a-star] .a-icon-alt, span.a-icon-alt")
-            out.append(Product(site=self.site, product_id=asin, url=self.product_url(asin), currency="USD",
-                               name=_clean(h2.get_text(" ")) if h2 else "",
-                               price=price_value(price.get_text()) if price else None,
-                               rating=_stars(stars.get_text()) if stars else None,
-                               image_url=img.get("src", "") if img else ""))
+            p = Product(site=self.site, product_id=asin, url=self.product_url(asin), currency="USD",
+                        name=_clean(title.get_text(" ")) if title else "",
+                        brand=_clean(brand.get_text(" ")) if brand else "",
+                        price=price_value(price.get_text()) if price else None,
+                        rating=_stars(stars.get_text()) if stars else None,
+                        image_url=img.get("src", "") if img else "")
+            if aria.lower().startswith("sponsored") or card.select_one(".puis-sponsored-label-text"):
+                p.extra["sponsored"] = True
+            out.append(p)
             if len(out) >= limit:
                 break
-        if not out:
-            save_debug(self.site, "search", r.text)
         return out
 
     # ── 상품 ─────────────────────────────────────────

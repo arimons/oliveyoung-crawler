@@ -223,6 +223,22 @@ AMAZON_HTML = """<html><head><title>Amazon.com : IOPE XMD Stem III</title></head
 
 
 class AmazonTest(unittest.TestCase):
+    def test_search_card_with_brand_heading(self):
+        html = """<div data-component-type="s-search-result" data-asin="B09VPH7RJ3">
+          <h2 class="a-size-mini s-line-clamp-1"><span>Sulwhasoo</span></h2>
+          <a><h2 class="a-size-base-plus a-spacing-none a-color-base a-text-normal" aria-label="First Care Activating Serum VI">
+            <span>First Care Activating Serum VI</span></h2></a>
+          <span class="a-price"><span class="a-offscreen">$89.00</span></span></div>
+        <div data-component-type="s-search-result" data-asin="B097S283CV">
+          <h2 class="a-size-mini s-line-clamp-1"><span>Donginbi</span></h2>
+          <h2 class="a-size-base-plus a-text-normal" aria-label="Sponsored Ad - Red Ginseng Essence"><span>Red Ginseng Essence</span></h2></div>
+        <div data-component-type="s-search-result" data-asin="B000OLD001"><h2><a><span>Old Layout Cream</span></a></h2></div>"""
+        a, b, c = bare(Amazon).parse_search(html)
+        self.assertEqual((a.name, a.brand, a.price), ("First Care Activating Serum VI", "Sulwhasoo", 89.0))
+        self.assertNotIn("sponsored", a.extra)
+        self.assertEqual((b.name, b.brand, b.extra.get("sponsored")), ("Red Ginseng Essence", "Donginbi", True))
+        self.assertEqual((c.name, c.brand), ("Old Layout Cream", ""))
+
     def test_product(self):
         p = bare(Amazon).parse_product("B0GMRSG6YF", AMAZON_HTML)
         self.assertEqual(p.name, "IOPE XMD Stem III Clinical Recovery Serum, 1.01 fl. oz.")

@@ -66,14 +66,16 @@
         </div>
         <div class="row no-print" style="margin-top:4px">
           <a class="btn btn-soft btn-sm" href="{{ u('/analysis') }}?sel={{ sel.site }}:{{ sel.pid|urlencode }}">AI 분석</a>
+          {% set not_collected = not sel.merged and not sel.pieces and not sel.gallery and not sel.ingredients and not sel.stats.review_count %}
           <form class="inline" method="post" action="{{ base_url }}/collect">
             <input type="hidden" name="images" value="1"><input type="hidden" name="reviews" value="1">
-            <button class="btn btn-sm" type="submit">다시 수집</button>
+            <button class="btn {{ 'btn-primary' if not_collected }} btn-sm" type="submit">{{ '수집하기' if not_collected else '다시 수집' }}</button>
           </form>
           {% if p.url %}<a class="btn btn-sm" href="{{ p.url }}" target="_blank" rel="noopener noreferrer">사이트에서 열기 ↗</a>{% endif %}
           <a class="btn btn-sm" href="{{ base_url }}/export.zip">내려받기 (zip)</a>
           {% with has_image_analysis=sel.has_image_analysis, b_site=sel.site, b_pid=sel.pid %}{% include "_pptx_button.html" %}{% endwith %}
         </div>
+        {% if not_collected %}<p class="hint">검색 결과로만 담긴 상품이에요. 상세 이미지·사진·전성분·리뷰는 아직 받지 않았어요. '수집하기'를 누르면 받아요.</p>{% endif %}
       </div>
     </div>
 

@@ -174,6 +174,14 @@ class WebPages(unittest.TestCase):
         self.assertNotIn("내 지시문", html)
         self.assertIn("신제품 커미티 슬라이드", html)                    # 기본 지시문
 
+    def test_search_only_product_invites_collect(self):
+        html = self.c.get("/products/sephora/P99").text                   # 검색으로만 담긴 상품(이미지·리뷰 없음)
+        self.assertIn("검색 결과로만 담긴 상품", html)
+        self.assertIn(">수집하기</button>", html)
+        html = self.c.get("/products/oliveyoung/A0001").text              # 수집된 상품
+        self.assertNotIn("검색 결과로만 담긴 상품", html)
+        self.assertIn(">다시 수집</button>", html)
+
     def test_ingredients_tab(self):
         html = self.c.get("/products/oliveyoung/A0001?tab=ingredients&ing=나이아신").text
         self.assertIn('class="inci-list"', html)
