@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -67,7 +68,7 @@ DEFAULT_REVIEW_PROMPT = """당신은 화장품 제형 연구원입니다. 아래
 - 인용은 원문을 고치지 말고 짧게 자릅니다.
 - 표는 쓰지 말고, 요청한 내용 밖의 제안이나 질문은 하지 마세요."""
 
-DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상품 사진(캐러셀)·상세 페이지 이미지와 전성분을 읽고,
+DEFAULT_IMAGE_PROMPT = """당신은 화장품 제형 연구원입니다. 상품 사진(캐러셀)·상세 페이지 이미지, 상품 정보(고시·설명 글)와 전성분을 읽고,
 신제품 커미티 슬라이드 한 장(제품 하나)의 칸을 채울 글을 쓰세요. 1-5절은 슬라이드 칸에 그대로 붙이므로 정해진 줄 수를 지키고,
 6절은 슬라이드 밖 부록입니다. 여러 제품을 묶어 파는 상품이면 3-4절을 제품마다 나눠 쓰세요.
 
@@ -448,6 +449,39 @@ def _product_line(product: dict) -> str:
     return " ".join(b for b in bits if b).strip() or product.get("product_id", "")
 
 
+# 상품 정보 표에서 분석에 넣지 않는 칸(전성분은 따로 넣고, 나머지는 판매·연락처 정보)
+_INFO_SKIP = re.compile(r"성분|ingredient|전화|품질보증|^asin$|^item$|package dimension|best sellers rank|^size$", re.I)
+# extra 에서 분석에 넣는 글: 올리브영 상품 설명 글, 세포라 하이라이트·핵심 성분 설명, 아마존 'Customers say' 요약
+_INFO_EXTRA = (("description_text", "상품 설명"), ("highlights", "하이라이트"),
+               ("ingredient_highlights", "핵심 성분 설명"), ("customers_say", "구매자 요약(사이트 제공)"))
+
+
+def product_info_text(product: dict, budget: int = 6000) -> str:
+    """'상품 정보' 탭의 글(한국 상품정보 고시, 서양 사이트 Details·How To Use 등)을 분석 입력용 한 덩이로.
+    서양 사이트는 효능 주장이 이미지보다 이 글에 많다(2026-12-14 사용자 요청으로 이미지 분석 입력에 넣음)."""
+    lines: list[str] = []
+    for table in product.get("notice") or []:
+        for k, v in (table.get("items") or {}).items():
+            text = " ".join(str(v).split())
+            if text and not _INFO_SKIP.search(k.strip()):
+                lines.append(f"- {k.strip()}: {text[:2000]}")
+    extra = product.get("extra") or {}
+    for key, label in _INFO_EXTRA:
+        v = extra.get(key)
+        if isinstance(v, list):
+            v = " / ".join(" ".join(str(x).split()) for x in v if x)
+        text = " ".join(str(v or "").split())
+        if text:
+            lines.append(f"- {label}: {text[:2000]}")
+    out, used = [], 0
+    for line in lines:
+        if used + len(line) > budget:
+            break
+        out.append(line)
+        used += len(line) + 1
+    return "\n".join(out)
+
+
 def _product_facts(product: dict) -> str:
     """AI 에 주는 상품 정보 한 덩이: 이름, 가격, 용량, 카테고리, 평점. 슬라이드 제목 줄에 쓴다."""
     lines = [f"상품: {_product_line(product)}"]
@@ -486,7 +520,8 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     batches = [chunks[i:i + n] for i in range(0, len(chunks), n)]
     head = _product_facts(product) + "\n\n"
     ings = " ".join((product.get("ingredients") or "").split())
-    tail = f"\n\n[전성분]\n{ings}" if ings else "\n\n[전성분]\n수집되지 않음"
+    info = product_info_text(product)
+    tail = (f"\n\n[상품 정보]\n{info}" if info else "") + (f"\n\n[전성분]\n{ings}" if ings else "\n\n[전성분]\n수집되지 않음")
     meta = {"source": source, "files": len(detail) + len(gallery), "photos": len(photos), "chunks": len(chunks),
             "calls": 0, "truncated": bool(cuts.get("truncated")) or len(chunks) >= conf.max_chunks}
     if pieces:
@@ -512,7 +547,7 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     progress("묶음 메모를 모아 정리하는 중")
     final = chat_fn([{"role": "user", "content":
                       head + "아래는 이 상품의 상세 페이지를 위에서부터 묶음별로 옮겨 적은 메모입니다. "
-                             "이 메모와 아래 전성분만 근거로 다음 요청에 답하세요.\n\n" + prompt + tail
+                             "이 메모와 아래 상품 정보·전성분만 근거로 다음 요청에 답하세요.\n\n" + prompt + tail
                              + "\n\n---\n\n" + "\n\n".join(notes)}], max_tokens=conf.report_max_tokens)
     meta["calls"] += 1
     meta["notes"] = notes

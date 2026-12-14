@@ -99,3 +99,37 @@ class AnalyzeBothSourcesTest(unittest.TestCase):
             _, meta = ai.analyze_images(lambda m, max_tokens=4000: "ok", ai.AIConfig(base_url="x", model="m"),
                                         {}, folder, "지시문")
         self.assertEqual((meta["source"], meta["chunks"]), ("gallery", 1))
+
+
+class ProductInfoContextTest(unittest.TestCase):
+    PRODUCT = {
+        "name": "세럼", "ingredients": "정제수, 글리세린",
+        "notice": [{"title": "화장품", "items": {
+            "사용방법": "적당량을 바른다", "화장품법에 따라 기재해야 하는 모든 성분": "정제수, 글리세린",
+            "소비자상담 전화번호": "080-000", "기능성 화장품 식품의약품안전처 심사필 여부": "미백 기능성",
+            "화장품제조업자,화장품책임판매업자": "코스맥스"}},
+            {"title": "Sephora", "items": {"About the Product": "Clinically shown to firm", "Ingredients": "Water",
+                                            "Item": "123"}}],
+        "extra": {"highlights": ["Vegan", "Clean"], "description_text": "", "sku": "9"}}
+
+    def test_info_keeps_useful_and_drops_noise(self):
+        text = ai.product_info_text(self.PRODUCT)
+        for want in ("사용방법", "미백 기능성", "코스맥스", "Clinically shown to firm", "하이라이트: Vegan / Clean"):
+            self.assertIn(want, text)
+        for drop in ("080-000", "모든 성분", "Ingredients", "Item", "sku"):
+            self.assertNotIn(drop, text)
+
+    def test_info_goes_into_analysis(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "gallery").mkdir()
+            Image.new("RGB", (900, 900), "white").save(folder / "gallery" / "001.jpg")
+            (folder / "images.json").write_text(json.dumps({"pieces": [], "gallery": [{"file": "gallery/001.jpg"}]}))
+            sent = []
+            ai.analyze_images(lambda m, max_tokens=4000: sent.append(m) or "ok", ai.AIConfig(base_url="x", model="m"),
+                              self.PRODUCT, folder, "지시문")
+        text = sent[0][0]["content"][0]["text"]
+        self.assertIn("[상품 정보]", text)
+        self.assertIn("Clinically shown to firm", text)
+        self.assertIn("[전성분]\n정제수, 글리세린", text)
