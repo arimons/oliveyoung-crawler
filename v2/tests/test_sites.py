@@ -386,6 +386,52 @@ class LatestMacFixTest(unittest.TestCase):
         self.assertTrue(out["reviews_need_sign_in"])
 
 
+class SephoraBalancedReviewsTest(unittest.TestCase):
+    """세포라도 도움순·낮은 별점순·최신순을 나눠 받는다(Bazaarvoice Sort)."""
+
+    def make(self, by_sort):
+        sephora = bare(Sephora)
+        calls = []
+
+        class Resp:
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class Http:
+            def get(self, url, params=None, **kw):
+                calls.append((params["Sort"], int(params["Offset"]), int(params["Limit"])))
+                rows = by_sort[params["Sort"]][int(params["Offset"]):int(params["Offset"]) + int(params["Limit"])]
+                return Resp({"Results": rows, "TotalResults": 99})
+
+        sephora.http = Http()
+        sephora.review_key = lambda *a, **k: "key"
+        return sephora, calls
+
+    @staticmethod
+    def rv(i, rating, date):
+        return {"Id": str(i), "Rating": rating, "SubmissionTime": f"{date}T00:00:00", "ReviewText": f"text {i}"}
+
+    def test_balanced_splits_by_sort_and_skips_duplicates(self):
+        useful = [self.rv(i, 5, "2026-11-01") for i in range(1, 7)]
+        low = [self.rv(1, 5, "2026-11-01")] + [self.rv(i, 1, "2026-10-01") for i in range(20, 26)]   # 1번은 겹침
+        latest = [self.rv(i, 4, f"2026-12-{10 - i % 9:02d}") for i in range(30, 36)]
+        s, calls = self.make({"Helpfulness:desc": useful, "Rating:asc": low, "SubmissionTime:desc": latest})
+        got = s.reviews("P521628", max_reviews=10, sort="balanced")
+        ids = [r.review_id for r in got]
+        self.assertEqual(len(ids), len(set(ids)))                              # 겹친 리뷰는 한 번만
+        self.assertEqual(ids[:4], ["1", "2", "3", "4"])                        # 도움순 4
+        self.assertEqual(ids[4:8], ["20", "21", "22", "23"])                  # 낮은 별점순 4 (겹친 1번 건너뜀)
+        self.assertEqual(len(ids[8:]), 2)                                      # 최신순 2
+        self.assertEqual({c[0] for c in calls}, {"Helpfulness:desc", "Rating:asc", "SubmissionTime:desc"})
+        self.assertIn("낮은 별점순 4", s.last_review_stop)
+
+    def test_latest_stops_at_known_review(self):
+        latest = [self.rv(i, 4, "2026-12-01") for i in range(1, 6)]
+        s, _ = self.make({"SubmissionTime:desc": latest})
+        got = s.reviews("P521628", max_reviews=10, sort="latest", known_ids={"3"})
+        self.assertEqual([r.review_id for r in got], ["1", "2"])
+
+
 class SephoraCarouselTest(unittest.TestCase):
     """예전 수집기의 캐러셀 사진(main, av-01 …)과 영상 주소를 HTTP 로 받은 페이지에서 모은다."""
 

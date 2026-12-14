@@ -45,6 +45,21 @@ PASSKEY_RE = KEY_PATTERNS["passkey"]
 # Bazaarvoice 가 사이트마다 주는 설정 스크립트 (여기에 공개 열쇠 passkey 가 들어 있다)
 BV_SCRIPT_RE = re.compile(r"""https?://(?:apps|display)\.(?:ugc\.)?bazaarvoice\.com/[^"'\s<>]+?\.js""")
 
+# 리뷰 서비스(Bazaarvoice) 정렬 값
+BV_SORTS = {"latest": "SubmissionTime:desc", "useful": "Helpfulness:desc", "low_rating": "Rating:asc"}
+
+
+def balanced_plan(max_reviews: int) -> list[tuple[str, str, int]]:
+    """올리브영과 같은 비율(도움 40% · 낮은 별점 40% · 최신 20%). 세포라는 정렬별 개수 한도가 없다."""
+    if max_reviews <= 0:
+        return []
+    useful = round(max_reviews * 0.4)
+    low = round(max_reviews * 0.4)
+    latest = max(0, max_reviews - useful - low)
+    return [(k, label, n) for k, label, n in (("useful", "도움순", useful), ("low_rating", "낮은 별점순", low),
+                                              ("latest", "최신순", latest)) if n > 0]
+
+
 DEFAULT_REVIEW_API: dict = {
     "url": "https://api.bazaarvoice.com/data/reviews.json",
     "params": {
@@ -389,8 +404,12 @@ class Sephora(SiteAdapter):
             st["review_count"] = st.get("total_results")
         return st
 
+    supports_review_sort = True
+
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
-                known_ids: Optional[set] = None) -> list[Review]:
+                known_ids: Optional[set] = None, sort: str = "latest") -> list[Review]:
+        """sort: latest(최신순) · useful(도움순) · low_rating(별점 낮은 순) · balanced(도움 40 · 낮은 별점 40 · 최신 20).
+        세포라 리뷰 서비스(Bazaarvoice)의 Sort 값으로 받는다. 올리브영과 달리 비로그인 개수 한도가 없다."""
         pid = self.parse_id(product_id)
         # 2026-12-13 맥: 화면 없는 브라우저는 세포라가 Access Denied 로 막음 → 세포라는 브라우저로 열쇠를 찾지 않는다
         pk = self.review_key(pid, self.sku_from(product_id), use_browser=False)
@@ -398,11 +417,32 @@ class Sephora(SiteAdapter):
             raise RuntimeError("세포라 리뷰 서비스(Bazaarvoice)의 공개 열쇠를 페이지와 스크립트에서 못 찾았어요. "
                                "data/debug/ 에 상품 페이지를 저장했어요.")
         api = {**DEFAULT_REVIEW_API, **(self.config.get("review_api") or {})}
-        size = int(api.get("page_size", 100))
+        if sort != "balanced":
+            return self._reviews_once(pid, pk, api, BV_SORTS.get(sort, BV_SORTS["latest"]), max_reviews,
+                                      since, known_ids, set())
+        out: list[Review] = []
+        seen: set[str] = set()
+        parts = []
+        for key, label, quota in balanced_plan(max_reviews):
+            bucket = self._reviews_once(pid, pk, api, BV_SORTS[key], quota, since, known_ids, seen)
+            out += bucket
+            parts.append(f"{label} {len(bucket)}")
+        self.last_review_stop = " · ".join(parts)
+        return out[:max_reviews]
+
+    def _reviews_once(self, pid: str, pk: str, api: dict, bv_sort: str, quota: int, since: Optional[str],
+                      known_ids: Optional[set], seen: set) -> list[Review]:
+        """정렬 하나로 quota 개까지. 최신순만 저장된 리뷰·since 에 닿으면 멈추고, 다른 정렬은 이미 받은 것만 건너뛴다."""
+        chronological = bv_sort.startswith("SubmissionTime")
+        size = min(int(api.get("page_size", 100)), max(1, quota))
+        known = set(known_ids or ())
         out: list[Review] = []
         for page in range(int(api.get("max_pages", 50))):
+            if len(out) >= quota:
+                break
             vals = {"product_id": pid, "size": size, "offset": page * size, "passkey": pk}
             params = {k: str(v).format(**vals) for k, v in api["params"].items()}
+            params["Sort"] = bv_sort
             r = self.http.get(api["url"], params=params, referer=self.base_url + "/", expect_html=False,
                               headers={"Accept": "application/json", "Origin": self.base_url})
             try:
@@ -414,16 +454,21 @@ class Sephora(SiteAdapter):
                 save_debug(self.site, "reviews", r.text)
                 raise RuntimeError(f"리뷰 서비스가 오류를 돌려줬어요: {str(payload.get('Errors'))[:300]}")
             batch = bazaarvoice_reviews(self.site, pid, payload)
-            keep, reached = keep_newer(batch, since, known_ids)
-            out += keep
-            if page == 0:
+            if page == 0 and not seen and not out:
                 st = bazaarvoice_stats(payload, pid)
                 log.info("리뷰 서비스 기준 전체 %s개, 평균 %s", st.get("total_results"), st.get("rating"))
-            if reached or len(out) >= max_reviews or len(batch) < size:
+            if chronological:
+                keep, reached = keep_newer(batch, since, known_ids)
+            else:
+                keep, reached = [rv for rv in batch if rv.review_id not in known], False
+            keep = [rv for rv in keep if rv.review_id not in seen]
+            seen.update(rv.review_id for rv in keep)
+            out += keep[:quota - len(out)]
+            if reached or len(batch) < size:
                 break
-            if since and batch and batch[-1].date and batch[-1].date < since:
+            if chronological and since and batch and batch[-1].date and batch[-1].date < since:
                 break
-        return out[:max_reviews]
+        return out
 
 
 def _passkey(html: str) -> str:
