@@ -18,6 +18,8 @@ from beautyscope.sites.amazon import Amazon, _amazon_date, _helpful
 from beautyscope.sites.common import bazaarvoice_reviews, keep_newer, powerreviews_reviews, split_inci
 from beautyscope.sites.sephora import Sephora
 from beautyscope.sites.ulta import Ulta
+from beautyscope.sites.oliveyoung import OliveYoung
+from beautyscope.models import Product
 
 INCI = ("Water/Aqua/Eau, Butylene Glycol, Glycerin, Dipropylene Glycol, Niacinamide, Betaine, "
         "Sodium DNA, Sodium Hyaluronate, Allantoin, Acetyl Tetrapeptide-11, Tocopherol.")
@@ -220,6 +222,19 @@ AMAZON_HTML = """<html><head><title>Amazon.com : IOPE XMD Stem III</title></head
 <span data-hook="review-body"><span>Sticky.</span></span>
 <span data-hook="helpful-vote-statement">One person found this helpful</span></div>
 </body></html>""" % INCI
+
+
+class OliveYoungRatingTest(unittest.TestCase):
+    def test_fill_rating_from_search(self):
+        oy = bare(OliveYoung)
+        oy.search = lambda q, limit=24: [Product(site="oliveyoung", product_id="A1", url="", rating=4.8, review_count=99),
+                                         Product(site="oliveyoung", product_id="A2", url="", rating=4.1, review_count=5)]
+        p = Product(site="oliveyoung", product_id="A2", url="", name="[어워즈] 달바 선크림 50ml")
+        oy.fill_rating(p)
+        self.assertEqual((p.rating, p.review_count), (4.1, 5))
+        miss = Product(site="oliveyoung", product_id="A9", url="", name="없는 상품")
+        oy.fill_rating(miss)
+        self.assertIsNone(miss.rating)
 
 
 class AmazonTest(unittest.TestCase):

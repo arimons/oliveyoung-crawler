@@ -745,7 +745,29 @@ class OliveYoung(SiteAdapter):
                         setattr(p, k, v)
         if details:
             self.fill_details(p)
+            if p.rating is None or p.review_count is None:
+                self.fill_rating(p)        # 기본 조회(details=False)는 요청 한 번으로 둔다
         return p
+
+    def fill_rating(self, p: Product) -> None:
+        """상세 HTML 에는 평점·리뷰 수가 없다(나중에 불러옴). 검색 API 는 주므로 상품명으로 한 번 검색해
+        같은 상품번호의 값을 채운다. 예전에는 검색 결과가 DB에 합쳐지며 우연히 채워졌지만,
+        2026-12-14 부터 검색 결과를 DB에 넣지 않아 여기서 직접 채운다. 못 찾으면 비워 둔다."""
+        name = re.sub(r"\[[^\]]*\]", " ", p.name or "")       # [기획]·[어워즈] 같은 머리표는 빼고 찾는다
+        query = " ".join(name.split()[:6])
+        if not query:
+            return
+        try:
+            hits = self.search(query, limit=24)
+        except Exception as e:  # noqa: BLE001 - 평점을 못 채워도 수집은 계속한다
+            log.info("평점을 채우려던 검색이 실패했어요: %s", e)
+            return
+        hit = next((h for h in hits if h.product_id == p.product_id), None)
+        if hit:
+            p.rating = p.rating if p.rating is not None else hit.rating
+            p.review_count = p.review_count if p.review_count is not None else hit.review_count
+        else:
+            log.info("검색 결과에서 같은 상품번호를 못 찾아 평점을 비워 둬요 (%s).", p.product_id)
 
     # ── 상세 설명 이미지 + 상품정보 고시(전성분) ────────────────
     def _api_json(self, api: dict, gid: str, body: Any = None, label: str = "") -> Any:
