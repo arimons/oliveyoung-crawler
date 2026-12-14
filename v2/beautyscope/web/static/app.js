@@ -77,10 +77,10 @@ document.querySelectorAll("[data-tabs]").forEach(function (nav) {
   var btn = box.querySelector("[data-inci-copy]");
   if (btn) btn.addEventListener("click", function () {
     var parts = [];
-    secs.forEach(function (s) {
-      if (s.hidden) return;
+    var shown = Array.prototype.filter.call(secs, function (s) { return !s.hidden; });
+    shown.forEach(function (s) {
       var names = Array.prototype.map.call(s.querySelectorAll(".v"), function (el) { return el.textContent.trim(); });
-      var label = secs.length > 1 && s.dataset.sec ? "[" + s.dataset.sec + "] " : "";
+      var label = shown.length > 1 && s.dataset.sec ? "[" + s.dataset.sec + "] " : "";   // 하나만 고르면 바로 붙여 넣게 머리 없이
       parts.push(label + names.join(", "));
     });
     var text = parts.join("\n");
