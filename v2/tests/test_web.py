@@ -243,7 +243,9 @@ class WebPages(unittest.TestCase):
             self.assertNotIn("/report/oliveyoung/A0001/pptx", html, path)
         JobQueue(self.db).add_analysis("oliveyoung", "A0001", "image", "m", "p", "## 1. 슬라이드 제목\n제목", {})
         for path in pages:                                      # 분석 뒤: 이 상품의 내려받기 링크
-            self.assertIn("/report/oliveyoung/A0001/pptx", self.c.get(path).text, path)
+            html = self.c.get(path).text
+            self.assertIn("/report/oliveyoung/A0001/pptx", html, path)
+            self.assertNotIn('pptx" download', html, path)               # 오류가 .txt 로 저장되지 않게
 
     def test_unchanged_default_prompt_is_not_frozen(self):
         # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 작업에 싣지 않는다

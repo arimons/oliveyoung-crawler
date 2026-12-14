@@ -362,8 +362,12 @@ def _put_photo(slide, box_name: str, photo: bytes | None) -> None:
     try:
         with Image.open(io.BytesIO(photo)) as im:
             iw, ih = im.size
-    except OSError:
-        return
+            # python-pptx 는 WEBP·AVIF 를 못 넣는다(세포라 사진이 WEBP). 늘 PNG 로 바꿔 넣는다.
+            buf = io.BytesIO()
+            (im.convert("RGBA") if im.mode in ("RGBA", "LA", "P") else im.convert("RGB")).save(buf, "PNG")
+            photo = buf.getvalue()
+    except (OSError, ValueError):
+        return                      # 사진을 못 읽으면 사진 칸만 비우고 초안은 만든다
     pad = int(box.height * 0.04)
     bw, bh = box.width - 2 * pad, box.height - 2 * pad
     scale = min(bw / iw, bh / ih)

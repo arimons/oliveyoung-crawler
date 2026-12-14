@@ -138,6 +138,14 @@ class SlidesTest(unittest.TestCase):
                  for para in sh.text_frame.paragraphs for r in para.runs}
         self.assertEqual(faces, {slides.FONT_MEDIUM, slides.FONT_BOLD})
 
+    def test_webp_photo_is_converted(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (400, 400), "green").save(buf, "WEBP")
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD, photo=buf.getvalue())))
+        self.assertEqual(len([sh for sh in prs.slides[0].shapes if sh.shape_type == 13 and sh.name != "아이콘"]), 1)
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD, photo=b"not an image")))
+        self.assertEqual(len(prs.slides), 2)                          # 못 읽는 사진은 건너뛰고 초안은 만든다
+
     def test_no_photo_leaves_box_empty(self):
         prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD)))
         self.assertEqual([sh.name for sh in prs.slides[0].shapes if sh.shape_type == 13], ["아이콘"])

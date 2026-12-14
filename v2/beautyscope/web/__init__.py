@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from ..store import Store
 
 HERE = Path(__file__).parent
 SITE_NAMES = report.SITE_NAMES
+log = logging.getLogger("beautyscope.web")
 _PREFIX_OK = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
 _SITE_OK = re.compile(r"^[a-z]+$")
 
@@ -436,11 +438,14 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
                                      img.get("result") or "", rev.get("result") or "",
                                      int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
                                      photo=_main_photo(site, pid, p), split=conf.get("split", slides.SPLIT))
-        except slides.SlideError as e:
-            # 링크를 눌러 온 사람에게 JSON 대신 이유와 돌아갈 곳을 보여 준다
-            resp = render(request, "message.html", "analysis", title="PPTX 내보내기", message=str(e),
+        except Exception as e:  # noqa: BLE001 - 링크를 눌러 온 사람에게 맨 500 대신 이유와 돌아갈 곳을 보여 준다
+            known = isinstance(e, slides.SlideError)
+            if not known:
+                log.exception("PPTX 초안을 만들지 못했어요 (%s/%s)", site, pid)
+            msg = str(e) if known else f"초안을 만들다 문제가 생겼어요({type(e).__name__}). 관리자에게 알려 주세요."
+            resp = render(request, "message.html", "analysis", title="PPTX 내보내기", message=msg,
                           back=f"/analysis?sel={site}:{quote(pid)}")
-            resp.status_code = 409
+            resp.status_code = 409 if known else 500
             return resp
         name = f"committee_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
         return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
