@@ -3,7 +3,8 @@
 - 양식 원본은 회사 자료라 저장소에 넣지 않는다. 서버의 data/templates/committee.pptx (beautyscope.json 의
   "slides": {"template": …} 로 바꿀 수 있음)를 읽는다.
 - 양식의 제품 슬라이드 한 장(slide, 기본 3번째)을 기준으로 상품 안의 제품마다 한 장씩 만들고, 나머지 슬라이드는 지운다.
-  기준 슬라이드의 예시 제품 사진은 지우고(작은 아이콘만 남김) 사진 칸은 비워 둔다. 사진·배치는 사람이나 Copilot 이 손본다.
+  기준 슬라이드의 예시 제품 사진은 지우고(작은 아이콘만 남김) 사진 칸(PHOTO)에 상품 대표 이미지를 넣는다.
+  아래 좌·우 칸은 기본 반반(SPLIT)으로 다시 나눈다. 글꼴은 회사 글꼴 Arita Dotum KR Medium/Bold 두 가지만 쓴다.
 - 칸은 도형 이름으로 찾는다(SHAPES). 양식이 바뀌어 이름이 다르면 설정의 "shapes" 로 덮어쓴다.
 - 칸의 글자 모양(글꼴·색·정렬)은 각 칸의 첫 문단을 본떠 유지하고, 크기·굵기만 정한다.
 - 분석 전문(이미지·리뷰)은 슬라이드 노트에 넣는다. AI 는 부르지 않는다(이미 저장된 분석 결과만 쓴다).
@@ -29,6 +30,11 @@ SHAPES = {
     "right_head": "직사각형 39",   # 우측 제목
     "right": "직사각형 34",        # 기술 소통 특징 + 리뷰 체감
 }
+PHOTO = "직사각형 3"             # 대표 이미지를 넣을 칸 (양식의 제품 사진 자리)
+FONT_MEDIUM = "Arita Dotum KR Medium"
+FONT_BOLD = "Arita Dotum KR Bold"
+SPLIT = 0.5                      # 아래 좌·우 칸 너비 비율(좌측 몫). 양식 원래는 약 0.59
+GAP_CM = 0.3
 ICON_MAX_CM = 1.5                 # 이보다 작은 그림은 양식 아이콘으로 보고 남긴다
 RIGHT_HEAD = "기술 소통 특징 (효능/소재) · 소비자 반응"
 VIRAL_LINE = "● SNS 바이럴 콘텐츠·특이점: (작성)"
@@ -278,6 +284,22 @@ def _set_lines(shape, lines: list[tuple]) -> None:
         run.text = text
         run.font.size = Pt(size)
         run.font.bold = bold
+        _set_face(run, FONT_BOLD if bold else FONT_MEDIUM)
+
+
+def _set_face(run, face: str) -> None:
+    """라틴·한글·기타 글꼴을 모두 같은 회사 글꼴로."""
+    from lxml import etree
+    rpr = run._r.get_or_add_rPr()
+    for tag in ("latin", "ea", "cs"):
+        for old in rpr.findall(f"{{{_A}}}{tag}"):
+            rpr.remove(old)
+    # 스키마 순서: 채우기·효과 뒤, hlinkClick 앞
+    anchor = next((el for el in rpr if el.tag in (f"{{{_A}}}sym", f"{{{_A}}}hlinkClick",
+                                                    f"{{{_A}}}hlinkMouseOver", f"{{{_A}}}rtl", f"{{{_A}}}extLst")), None)
+    for tag in ("latin", "ea", "cs"):
+        el = etree.Element(f"{{{_A}}}{tag}", typeface=face)
+        (anchor.addprevious(el) if anchor is not None else rpr.append(el))
 
 
 def fit(lines: list[tuple[str, float, bool]], width_cm: float, height_cm: float,
@@ -301,6 +323,39 @@ def fit(lines: list[tuple[str, float, bool]], width_cm: float, height_cm: float,
     return [(ln[0], max(min(ln[1], min_pt), round(ln[1] * scale * 2) / 2), *ln[2:]) for ln in lines]
 
 
+def _split_columns(slide, shapes: dict, split: float) -> None:
+    """아래 좌·우 칸(제목 줄 포함)의 너비를 split 비율로 다시 나눈다. 바깥 왼쪽·오른쪽 끝은 양식 그대로."""
+    from pptx.util import Cm
+    lh, lb, rh, rb = (_shape(slide, shapes[k]) for k in ("left_head", "left", "right_head", "right"))
+    x0, x1 = lb.left, max(rb.left + rb.width, rh.left + rh.width)
+    gap = Cm(GAP_CM)
+    lw = int((x1 - x0 - gap) * split)
+    for s in (lh, lb):
+        s.left, s.width = x0, lw
+    for s in (rh, rb):
+        s.left, s.width = x0 + lw + gap, x1 - (x0 + lw + gap)
+
+
+def _put_photo(slide, box_name: str, photo: bytes | None) -> None:
+    """대표 이미지를 사진 칸 안에 비율을 지켜 가운데 맞춰 넣는다. 칸 도형은 그대로 둔다(테두리)."""
+    if not photo:
+        return
+    from PIL import Image
+    box = _shape(slide, box_name)
+    if box is None:
+        return
+    try:
+        with Image.open(io.BytesIO(photo)) as im:
+            iw, ih = im.size
+    except OSError:
+        return
+    pad = int(box.height * 0.04)
+    bw, bh = box.width - 2 * pad, box.height - 2 * pad
+    scale = min(bw / iw, bh / ih)
+    w, h = int(iw * scale), int(ih * scale)
+    slide.shapes.add_picture(io.BytesIO(photo), box.left + (box.width - w) // 2, box.top + (box.height - h) // 2, w, h)
+
+
 def _fill(slide, data: dict, shapes: dict) -> None:
     from pptx.util import Cm
     for shp in list(slide.shapes):
@@ -316,6 +371,8 @@ def _fill(slide, data: dict, shapes: dict) -> None:
     _set_lines(_shape(slide, shapes["band"]), [(x, 14, False) for x in data["band"]] or [("", 14, False)])
     _set_lines(_shape(slide, shapes["insight"]), [(data["insight"], 12, False)])
     _set_lines(_shape(slide, shapes["left_head"]), [("제형 성분 분석", 13, True)])
+    _split_columns(slide, shapes, data.get("split", SPLIT))
+    _put_photo(slide, shapes.get("photo", PHOTO), data.get("photo"))
     left, right = _shape(slide, shapes["left"]), _shape(slide, shapes["right"])
     _set_lines(left, fit(data["left"], left.width.cm, left.height.cm))
     _set_lines(_shape(slide, shapes["right_head"]), [(RIGHT_HEAD, 13, True)])
@@ -324,7 +381,9 @@ def _fill(slide, data: dict, shapes: dict) -> None:
 
 
 def build_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
-               slide_no: int = DEFAULT_SLIDE, shapes: dict | None = None) -> bytes:
+               slide_no: int = DEFAULT_SLIDE, shapes: dict | None = None,
+               photo: bytes | None = None, split: float = SPLIT) -> bytes:
+    """photo: 대표 이미지(바이트). 없으면 사진 칸을 비워 둔다. split: 아래 좌측 칸 너비 비율."""
     from pptx import Presentation
     path = Path(template)
     if not path.exists():
@@ -339,8 +398,9 @@ def build_pptx(template: str | Path, product: dict, image_md: str, review_md: st
     base = prs.slides[slide_no - 1]
     pages = build_slides(product, image_md, review_md)
     copies = [base] + [_clone_slide(prs, base) for _ in pages[1:]]
+    split = min(0.8, max(0.2, float(split)))
     for slide, data in zip(copies, pages):
-        _fill(slide, data, shapes)
+        _fill(slide, {**data, "photo": photo, "split": split}, shapes)
     for i in reversed(range(n)):          # 기준 슬라이드 말고 양식의 나머지 슬라이드는 지운다
         if i != slide_no - 1:
             _drop_slide(prs, i)

@@ -65,7 +65,7 @@ def make_template(path: Path) -> None:
     s = prs.slides[2]
     boxes = {"제목 2": (0.5, 0.3, 29, 1.2), "TextBox 6": (6, 1.8, 26, 1.9), "TextBox 31": (7, 4, 25, 1.6),
              "직사각형 37": (0.5, 5.9, 19, 1), "직사각형 44": (0.5, 7, 19, 11), "직사각형 39": (20, 5.9, 13, 1),
-             "직사각형 34": (20, 7.2, 13, 10.7)}
+             "직사각형 34": (20, 7.2, 13, 10.7), "직사각형 3": (0.5, 1.7, 5.9, 4.0)}
     for name, (x, y, w, h) in boxes.items():
         tb = s.shapes.add_textbox(Cm(x), Cm(y), Cm(w), Cm(h))
         tb.name = name
@@ -115,6 +115,32 @@ class SlidesTest(unittest.TestCase):
         for s in prs.slides:
             pics = [sh.name for sh in s.shapes if sh.shape_type == 13]
             self.assertEqual(pics, ["아이콘"])
+
+    def test_photo_columns_and_fonts(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (300, 600), "blue").save(buf, "JPEG")
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD, photo=buf.getvalue())))
+        s = prs.slides[0]
+        shp = {sh.name: sh for sh in s.shapes}
+        box = shp["직사각형 3"]
+        pics = [sh for sh in s.shapes if sh.shape_type == 13 and sh.name != "아이콘"]
+        self.assertEqual(len(pics), 1)                                   # 대표 이미지가 사진 칸 안에
+        pic = pics[0]
+        self.assertTrue(box.left <= pic.left and pic.left + pic.width <= box.left + box.width)
+        self.assertTrue(box.top <= pic.top and pic.top + pic.height <= box.top + box.height)
+        self.assertAlmostEqual(pic.width / pic.height, 0.5, places=2)    # 비율 유지
+        left, right = shp["직사각형 44"], shp["직사각형 34"]
+        self.assertLessEqual(abs(left.width - right.width), 2)           # 기본 반반
+        self.assertEqual(shp["직사각형 37"].width, left.width)
+        self.assertEqual(right.left + right.width, Cm(20) + Cm(13))       # 오른쪽 끝은 양식 그대로
+        filled = set(slides.SHAPES.values())
+        faces = {r.font.name for sh in s.shapes if sh.has_text_frame and sh.name in filled
+                 for para in sh.text_frame.paragraphs for r in para.runs}
+        self.assertEqual(faces, {slides.FONT_MEDIUM, slides.FONT_BOLD})
+
+    def test_no_photo_leaves_box_empty(self):
+        prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD)))
+        self.assertEqual([sh.name for sh in prs.slides[0].shapes if sh.shape_type == 13], ["아이콘"])
 
     def test_single_product_keeps_title(self):
         md = IMAGE_MD.split("## 3.")[0] + "## 3. 인사이트\n인사이트 : 하나\n\n## 4. 제형 성분 분석\n**알파 진정 마스크**\n● 하나\n"

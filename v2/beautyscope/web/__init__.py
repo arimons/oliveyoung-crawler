@@ -352,6 +352,35 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return Response(md.encode("utf-8"), media_type="text/markdown; charset=utf-8",
                         headers={"Content-Disposition": f"attachment; filename=\"{site}_{pid}_report.md\""})
 
+    def _main_photo(site: str, pid: str, p: dict) -> bytes | None:
+        """대표 이미지: 받아 둔 상품 사진 1번 → 받아 둔 썸네일 → 썸네일 주소에서 받아 저장. 못 구하면 None."""
+        folder = ops.images_root(db) / site / pid
+        try:
+            m = json.loads((folder / "images.json").read_text(encoding="utf-8"))
+            first = next((r["file"] for r in m.get("gallery") or [] if r.get("file")), "")
+            if first and (folder / first).exists():
+                return (folder / first).read_bytes()
+        except (OSError, ValueError):
+            pass
+        cached = folder / "thumbnail.jpg"
+        if cached.exists():
+            return cached.read_bytes()
+        url = p.get("image_url") or ""
+        if not url.startswith("https://"):
+            return None
+        import urllib.request
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": p.get("url") or ""})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                if not (r.headers.get("Content-Type") or "").startswith("image/"):
+                    return None
+                body = r.read(8_000_000)
+        except OSError:
+            return None
+        folder.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(body)
+        return body
+
     @app.get("/report/{site}/{pid}/pptx")
     def report_pptx(site: str, pid: str):
         """신제품 커미티 양식에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다."""
@@ -365,7 +394,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         try:
             data = slides.build_pptx(conf.get("template") or slides.DEFAULT_TEMPLATE, p,
                                      img.get("result") or "", rev.get("result") or "",
-                                     int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"))
+                                     int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
+                                     photo=_main_photo(site, pid, p), split=conf.get("split", slides.SPLIT))
         except slides.SlideError as e:
             raise HTTPException(409, str(e))
         name = f"committee_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
