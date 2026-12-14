@@ -90,3 +90,75 @@ document.querySelectorAll("[data-tabs]").forEach(function (nav) {
   });
   show();
 })();
+
+// AI 분석: 지난 결과가 있거나 같은 분석이 대기 중이면 누르기 전에 되묻는다(2026-12-15 사용자 요청).
+// 지난 분석과 재료(이미지·상품 정보·리뷰·지시문·모델)가 같으면 잘못 누른 것으로 보고 '취소'에 초점을 둔다.
+(function () {
+  var form = document.querySelector("form[data-rerun]");
+  var dlg = document.getElementById("rerun-dialog");
+  if (!form || !dlg || typeof dlg.showModal !== "function") return;
+  var info = {};
+  try { info = JSON.parse(form.dataset.rerun || "{}"); } catch (e) { return; }
+  var LABEL = { image: "이미지 분석", review: "리뷰 분석" };
+  var AREA = { image: "pi", review: "pr" };
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function norm(t) { return (t || "").replace(/\r\n/g, "\n").trim().split("\n").map(function (l) { return l.replace(/\s+$/, ""); }).join("\n"); }
+
+  function send(kind) {
+    var h = form.querySelector("input[type=hidden][name=kind]");
+    if (!h) { h = document.createElement("input"); h.type = "hidden"; h.name = "kind"; form.appendChild(h); }
+    h.value = kind;
+    form.submit();
+  }
+
+  form.addEventListener("submit", function (e) {
+    var btn = e.submitter;
+    if (!btn || btn.name !== "kind") return;
+    var kinds = btn.value === "both" ? ["image", "review"] : [btn.value];
+    var rows = [], changed = [], same = 0, asked = 0;
+    kinds.forEach(function (k) {
+      var it = info[k];
+      if (!it) { changed.push(k); return; }          // 처음 하는 분석
+      asked++;
+      var ch = (it.changes || []).slice();
+      var ta = document.getElementById(AREA[k]);
+      if (ta && norm(ta.value) !== norm(ta.defaultValue) && ch.indexOf("지시문") === -1) ch.push("지시문(이번에 고침)");
+      var li = document.createElement("li");
+      var head = '<span class="what">' + LABEL[k] + "</span>";
+      if (it.when) head += '<span class="when">' + esc(it.when) + " 결과 있음</span>";
+      var body;
+      if (it.pending) body = "같은 분석이 이미 대기 중이거나 진행 중이에요.";
+      else if (ch.length) body = "바뀐 것: " + esc(ch.join(", "));
+      else body = '<span class="same">지난번과 재료가 같아요' + (it.exact ? "" : "(예전 결과라 장수·개수와 지시문만 비교)") + ".</span>";
+      li.innerHTML = head + "<br>" + body;
+      rows.push(li);
+      if (it.pending || !ch.length) same++; else changed.push(k);
+    });
+    if (!asked) return;                                // 되물을 것이 없으면 그대로 요청
+    e.preventDefault();
+
+    var list = dlg.querySelector(".rerun-list");
+    list.innerHTML = "";
+    rows.forEach(function (li) { list.appendChild(li); });
+    var allSame = same === kinds.length;
+    dlg.querySelector("#rerun-title").textContent = allSame ? "지난번과 같은 분석이에요" : "이미 분석한 결과가 있어요";
+    dlg.querySelector(".rerun-hint").textContent = allSame
+      ? "잘못 누른 거라면 취소하세요. 다시 분석하면 AI를 한 번 더 부르고, 결과 칸이 새 결과로 바뀌어요."
+      : "다시 분석하면 결과 칸이 새 결과로 바뀌어요. 이전 결과는 화면에서 보이지 않게 돼요.";
+    var bAll = dlg.querySelector("[data-act=all]");
+    var bChanged = dlg.querySelector("[data-act=changed]");
+    var partial = kinds.length > 1 && changed.length === 1;
+    bChanged.hidden = !partial;
+    if (partial) bChanged.textContent = LABEL[changed[0]] + "만 하기";
+    bAll.textContent = allSame ? "그래도 다시 분석" : (kinds.length > 1 ? "둘 다 다시 분석" : "다시 분석");
+    bAll.classList.toggle("btn-primary", !allSame && !partial);
+    bChanged.classList.toggle("btn-primary", partial);
+    dlg.returnValue = "";
+    dlg.showModal();
+    (allSame ? dlg.querySelector("button[value=cancel]") : (partial ? bChanged : bAll)).focus();
+    dlg.onclose = function () {
+      if (dlg.returnValue === "all") send(btn.value);
+      else if (dlg.returnValue === "changed") send(changed[0]);
+    };
+  });
+})();

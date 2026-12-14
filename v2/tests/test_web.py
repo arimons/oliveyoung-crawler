@@ -86,6 +86,29 @@ class JobsAndAI(unittest.TestCase):
         rev = self.q.latest_analysis("oliveyoung", "A0001", "review")
         self.assertEqual(rev["meta"]["reviews_used"], 5)
 
+    def test_rerun_compares_inputs(self):
+        # 다시 분석할 때 지난번 재료와 비교한다: 같으면 바뀐 것 없음, 리뷰·전성분·지시문·모델이 바뀌면 그 이름
+        r = Runner(self.q, self.db, str(self.cfgp), ai_chat=FakeChat())
+        for kind in ("image", "review"):
+            self.q.add("analyze", "oliveyoung", "A0001", {"kind": kind})
+            r.run(self.q.claim("ai"))
+        s = Store(self.db)
+        folder = self.tmp / "data" / "images" / "oliveyoung" / "A0001"
+        img = self.q.latest_analysis("oliveyoung", "A0001", "image")
+        rev = self.q.latest_analysis("oliveyoung", "A0001", "review")
+        now_img = ai.image_inputs(s.get_product("oliveyoung", "A0001"), folder)
+        self.assertEqual(ai.input_changes("image", img, now_img, ai.DEFAULT_IMAGE_PROMPT, "m"), ([], True))
+        self.assertEqual(ai.input_changes("review", rev, ai.review_inputs(s.reviews("oliveyoung", "A0001")),
+                                          ai.DEFAULT_REVIEW_PROMPT, "m"), ([], True))
+        s.add_reviews([Review(site="oliveyoung", product_id="A0001", review_id="99", text="새 리뷰", date="2026-12-14")])
+        ch, _ = ai.input_changes("review", rev, ai.review_inputs(s.reviews("oliveyoung", "A0001")), "다른 지시문", "m2")
+        self.assertEqual(ch, ["리뷰 5→6개", "지시문", "모델 m→m2"])
+        p = s.get_product("oliveyoung", "A0001"); p["ingredients"] = "정제수, 글리세린"
+        self.assertEqual(ai.input_changes("image", img, ai.image_inputs(p, folder), ai.DEFAULT_IMAGE_PROMPT, "m")[0],
+                         ["상품 정보·전성분"])
+        old = {"meta": {"files": 2}, "prompt": ai.DEFAULT_IMAGE_PROMPT, "model": "m"}    # 지문 없는 예전 결과
+        self.assertEqual(ai.input_changes("image", old, now_img, ai.DEFAULT_IMAGE_PROMPT, "m"), ([], False))
+
     def test_analysis_fails_kindly_without_product(self):
         r = Runner(self.q, self.db, str(self.cfgp), ai_chat=FakeChat())
         jid = self.q.add("analyze", "oliveyoung", "NOPE", {"kind": "review"})
@@ -173,6 +196,34 @@ class WebPages(unittest.TestCase):
         html = self.c.get("/analysis?sel=oliveyoung:A0001").text
         self.assertNotIn("내 지시문", html)
         self.assertIn("신제품 커미티 슬라이드", html)                    # 기본 지시문
+
+    def test_rerun_info_and_asked_note(self):
+        # 처음에는 되물을 것이 없고, 요청하면 안내 문구와 대기 중 표시, 결과가 있으면 지난 결과 시각과 바뀐 것을 싣는다
+        import html as htmlmod
+        def rerun(page):
+            m = __import__("re").search(r'data-rerun="([^"]*)"', page)
+            return json.loads(htmlmod.unescape(m.group(1)))
+        self.assertEqual(rerun(self.c.get("/analysis?sel=oliveyoung:A0001").text), {})
+        res = self.c.post("/analysis/oliveyoung/A0001", data={"kind": "image"}, follow_redirects=False)
+        self.assertIn("asked=image", res.headers["location"])
+        page = self.c.get(res.headers["location"]).text
+        self.assertIn("이미지 분석을 요청했어요", page)
+        self.assertEqual(rerun(page), {"image": {"pending": True}})
+        q = JobQueue(self.db)
+        q.cancel(q.recent(1)[0]["id"])
+        s = Store(self.db)
+        folder = self.tmp / "data" / "images" / "oliveyoung" / "A0001"
+        q.add_analysis("oliveyoung", "A0001", "review", "", ai.DEFAULT_REVIEW_PROMPT, "결과",
+                       {"inputs": ai.review_inputs(s.reviews("oliveyoung", "A0001"))})
+        q.add_analysis("oliveyoung", "A0001", "image", "", ai.DEFAULT_IMAGE_PROMPT, "결과",
+                       {"inputs": ai.image_inputs(s.get_product("oliveyoung", "A0001"), folder)})
+        info = rerun(self.c.get("/analysis?sel=oliveyoung:A0001").text)
+        self.assertEqual(info["image"]["changes"], [])
+        self.assertFalse(info["image"]["pending"])
+        s.add_reviews([Review(site="oliveyoung", product_id="A0001", review_id="99", text="새 리뷰", date="2026-12-14")])
+        info = rerun(self.c.get("/analysis?sel=oliveyoung:A0001").text)
+        self.assertEqual(info["review"]["changes"], ["리뷰 5→6개"])
+        self.assertIn('id="rerun-dialog"', self.c.get("/analysis?sel=oliveyoung:A0001").text)
 
     def test_search_only_product_invites_collect(self):
         html = self.c.get("/products/sephora/P99").text                   # 검색으로만 담긴 상품(이미지·리뷰 없음)

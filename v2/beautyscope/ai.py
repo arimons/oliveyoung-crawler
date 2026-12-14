@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -502,6 +503,60 @@ def _product_facts(product: dict) -> str:
     return "\n".join(lines)
 
 
+def _digest(parts) -> str:
+    h = hashlib.sha1()
+    for part in parts:
+        h.update(str(part).encode("utf-8")); h.update(b"\0")
+    return h.hexdigest()[:16]
+
+
+def norm_prompt(text: str) -> str:
+    """줄바꿈(브라우저는 CRLF 로 보낸다)과 앞뒤 공백만 다르면 같은 지시문."""
+    return "\n".join(line.rstrip() for line in (text or "").replace("\r\n", "\n").strip().split("\n"))
+
+
+def image_inputs(product: dict, folder: Path) -> dict:
+    """이미지 분석에 들어가는 재료의 지문. 다시 분석할 때 지난번과 무엇이 바뀌었는지 비교한다(2026-12-15 사용자 요청)."""
+    detail, gallery = image_files(folder)
+    files = detail + gallery
+    ings = " ".join((product.get("ingredients") or "").split())
+    return {"images": _digest(f"{f.relative_to(folder)}:{f.stat().st_size}" for f in files),
+            "n_images": len(files), "info": _digest([product_info_text(product), ings])}
+
+
+def review_inputs(reviews: list[dict]) -> dict:
+    """리뷰 분석 재료의 지문. 순서와 상관없이 같은 리뷰 묶음이면 같다."""
+    return {"reviews": _digest(sorted(f"{r.get('review_id')}:{r.get('text') or ''}" for r in reviews)),
+            "n_reviews": len(reviews)}
+
+
+def input_changes(kind: str, prev: dict, now: dict, prompt: str, model: str) -> tuple[list[str], bool]:
+    """지난 분석(prev: analyses 한 줄)과 지금 재료(now: image_inputs·review_inputs)·지시문·모델을 비교한다.
+    (바뀐 것 목록, 내용까지 비교했는지). 지문이 없는 예전 결과는 장수·개수와 지시문·모델만 비교한다."""
+    meta = prev.get("meta") or {}
+    was = meta.get("inputs") or {}
+    out: list[str] = []
+    if kind == "image":
+        a, b = was.get("n_images", meta.get("files")), now["n_images"]
+        if a is not None and a != b:
+            out.append(f"이미지 {a}→{b}장")
+        elif was and was.get("images") != now["images"]:
+            out.append("이미지")
+        if was and was.get("info") != now["info"]:
+            out.append("상품 정보·전성분")
+    else:
+        a, b = was.get("n_reviews", meta.get("reviews_total")), now["n_reviews"]
+        if a is not None and a != b:
+            out.append(f"리뷰 {a}→{b}개")
+        elif was and was.get("reviews") != now["reviews"]:
+            out.append("리뷰 내용")
+    if norm_prompt(prev.get("prompt") or "") != norm_prompt(prompt):
+        out.append("지시문")
+    if model and prev.get("model") and prev["model"] != model:
+        out.append(f"모델 {prev['model']}→{model}")
+    return out, bool(was)
+
+
 def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Path, prompt: str,
                    progress: Callable[[str], None] = lambda _t: None) -> tuple[str, dict]:
     detail, gallery = image_files(folder)
@@ -523,7 +578,7 @@ def analyze_images(chat_fn: Callable, conf: AIConfig, product: dict, folder: Pat
     info = product_info_text(product)
     tail = (f"\n\n[상품 정보]\n{info}" if info else "") + (f"\n\n[전성분]\n{ings}" if ings else "\n\n[전성분]\n수집되지 않음")
     meta = {"source": source, "files": len(detail) + len(gallery), "photos": len(photos), "chunks": len(chunks),
-            "calls": 0, "truncated": bool(cuts.get("truncated")) or len(chunks) >= conf.max_chunks}
+            "inputs": image_inputs(product, folder), "calls": 0, "truncated": bool(cuts.get("truncated")) or len(chunks) >= conf.max_chunks}
     if pieces:
         meta["cuts"] = {k: v for k, v in cuts.items() if k != "truncated"}
 
@@ -587,4 +642,4 @@ def analyze_reviews(chat_fn: Callable, conf: AIConfig, product: dict, reviews: l
     progress(f"리뷰 {used}개 읽는 중")
     out = chat_fn([{"role": "system", "content": "당신은 화장품 제형 연구원을 돕는 리뷰 분석가입니다. 한국어로 답합니다."},
                    {"role": "user", "content": head + prompt + "\n\nReviews:\n" + text}])
-    return out, {"reviews_total": len(reviews), "reviews_used": used}
+    return out, {"reviews_total": len(reviews), "reviews_used": used, "inputs": review_inputs(reviews)}

@@ -344,7 +344,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return {"image": ai.DEFAULT_IMAGE_PROMPT, "review": ai.DEFAULT_REVIEW_PROMPT}
 
     @app.get("/analysis", response_class=HTMLResponse)
-    def analysis_page(request: Request, sel: str = "", q: str = ""):
+    def analysis_page(request: Request, sel: str = "", q: str = "", asked: str = ""):
         items = store().list_products(q=q.strip())
         done = queue.analysed_products()
         for it in items:
@@ -355,8 +355,32 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
             if s_site in ADAPTERS:
                 ctx = product_context(s_site, _check_pid(s_pid), "ai")
         conf = ai.ai_config(ops.load_config(config))
+        recheck = rerun_info(ctx, conf.model) if ctx else {}
+        asked = [k for k in asked.split(",") if k in ("image", "review")]
         return render(request, "analysis.html", "analysis", items=items, q=q, sel=ctx, prompts=prompts(),
-                      ai_conf=conf, jobs=decorate(queue.recent(20, ("analyze",))))
+                      ai_conf=conf, jobs=decorate(queue.recent(20, ("analyze",))), recheck=recheck, asked=asked)
+
+    def rerun_info(ctx: dict, model: str) -> dict:
+        """종류별로 지난 결과가 있거나 대기 중이면, 다시 누를 때 확인 창에 보일 내용.
+        지난 분석과 재료(이미지·상품 정보·리뷰·지시문·모델)가 같으면 잘못 누른 것으로 보고 되묻는다(2026-12-15 사용자 요청)."""
+        site, pid = ctx["site"], ctx["pid"]
+        pending = queue.pending_analyses(site, pid)
+        out = {}
+        for kind in ("image", "review"):
+            prev = ctx["img_analysis"] if kind == "image" else ctx["rev_analysis"]
+            if not prev and kind not in pending:
+                continue
+            info = {"pending": kind in pending}
+            if prev:
+                if kind == "image":
+                    now = ai.image_inputs(ctx["p"], ops.images_root(db) / site / pid)
+                else:
+                    now = ai.review_inputs(store().reviews(site, pid))
+                default = ai.DEFAULT_IMAGE_PROMPT if kind == "image" else ai.DEFAULT_REVIEW_PROMPT
+                changes, exact = ai.input_changes(kind, prev, now, default, model)
+                info.update(when=(prev.get("created_at") or "")[:16], changes=changes, exact=exact)
+            out[kind] = info
+        return out
 
     @app.post("/analysis/{site}/{pid}")
     def analysis_run(request: Request, site: str, pid: str, kind: str = Form("both"),
@@ -369,7 +393,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
             if _same_prompt(text, default):
                 text = ""        # 기본 지시문 그대로면 작업에 글을 싣지 않고 실행 때의 기본값을 쓴다
             queue.add("analyze", site, pid, {"kind": k, "prompt": text}, who(request))
-        return go(request, f"/analysis?sel={quote(site)}:{quote(pid)}")
+        return go(request, f"/analysis?sel={quote(site)}:{quote(pid)}" + (f"&asked={','.join(kinds)}" if kinds else ""))
 
     def report_md(site: str, pid: str) -> str:
         s = store()
@@ -457,8 +481,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
 def _same_prompt(a: str, b: str) -> bool:
     """줄바꿈(브라우저는 CRLF 로 보낸다)과 앞뒤 공백만 다르면 같은 지시문."""
-    norm = lambda s: "\n".join(line.rstrip() for line in s.replace("\r\n", "\n").strip().split("\n"))  # noqa: E731
-    return norm(a) == norm(b)
+    return ai.norm_prompt(a) == ai.norm_prompt(b)
 
 
 _VERSION = str(int(time.time()))

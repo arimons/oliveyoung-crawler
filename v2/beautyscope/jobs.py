@@ -112,6 +112,13 @@ class JobQueue:
         with self._conn() as c:
             return c.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
 
+    def pending_analyses(self, site: str, product_id: str) -> set[str]:
+        """그 상품에서 아직 대기·진행 중인 분석 종류(image·review)."""
+        with self._conn() as c:
+            rows = c.execute("SELECT params FROM jobs WHERE kind='analyze' AND site=? AND target=? "
+                             "AND status IN ('queued','running')", (site, product_id)).fetchall()
+        return {(_loads(r[0]) or {}).get("kind", "image") for r in rows}
+
     def cancel(self, job_id: int) -> None:
         with self._conn() as c:
             c.execute("UPDATE jobs SET status='cancelled', step='취소함', finished_at=? WHERE id=? AND status='queued'",

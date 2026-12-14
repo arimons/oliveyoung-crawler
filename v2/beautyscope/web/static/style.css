@@ -480,6 +480,27 @@ details.prompt[open] summary::before { content: "▾"; }
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.asked-note { margin: 10px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+
+/* 다시 분석 확인 창 */
+.rerun-dialog {
+  width: min(440px, calc(100vw - 32px)); padding: 20px 22px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+}
+.rerun-dialog::backdrop { background: rgba(17, 19, 27, .35); }
+.rerun-dialog h2 { font-size: var(--fs-title); margin: 0 0 12px; }
+.rerun-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rerun-list li {
+  padding: 8px 10px; border-radius: var(--radius-sm); background: var(--tray);
+  font-size: var(--fs-md); line-height: 1.5;
+}
+.rerun-list .what { font-weight: 600; color: var(--head); }
+.rerun-list .when { color: var(--faint); font-family: var(--mono); font-size: var(--fs-sm); margin-left: 6px; }
+.rerun-list .same { color: var(--warn); }
+.rerun-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+
 .notice-box {
   background: var(--warn-bg); color: var(--warn);
   border-radius: var(--radius-sm); padding: 10px 14px; font-size: var(--fs-md);

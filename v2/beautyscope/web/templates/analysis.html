@@ -61,7 +61,7 @@
         <span>전성분 <b class="num">{{ sel.ingredients|length }}</b>개</span>
       </div>
 
-      <form method="post" action="{{ u('/analysis/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) }}">
+      <form method="post" action="{{ u('/analysis/' ~ sel.site ~ '/' ~ (sel.pid|urlencode)) }}" data-rerun="{{ recheck|tojson|forceescape }}">
         <div class="analysis-actions">
           <button class="btn btn-primary" type="submit" name="kind" value="both" {{ 'disabled' if not ai_conf.ready }}>둘 다 분석</button>
           <button class="btn" type="submit" name="kind" value="image" {{ 'disabled' if not ai_conf.ready }}>이미지만</button>
@@ -90,7 +90,23 @@
           <p class="hint">고친 지시문은 이번 분석에만 쓰이고 저장되지 않아요. 화면을 다시 열면 기본 지시문으로 돌아가요.</p>
         </details>
       </form>
+      {% if asked %}
+      <p class="asked-note" role="status">{{ '이미지·리뷰' if asked|length > 1 else ('이미지' if asked[0] == 'image' else '리뷰') }} 분석을 요청했어요. 아래 '분석 작업'에서 진행을 볼 수 있고, 끝나면 결과 칸이 새 결과로 바뀌어요.</p>
+      {% endif %}
     </section>
+
+    <dialog class="rerun-dialog" id="rerun-dialog" aria-labelledby="rerun-title">
+      <form method="dialog">
+        <h2 id="rerun-title"></h2>
+        <ul class="rerun-list"></ul>
+        <p class="hint rerun-hint"></p>
+        <div class="rerun-actions">
+          <button class="btn" value="cancel">취소</button>
+          <button class="btn" value="changed" data-act="changed" hidden></button>
+          <button class="btn" value="all" data-act="all"></button>
+        </div>
+      </form>
+    </dialog>
 
     <div class="analysis-grid">
     {% for kind, label, a in [('image', '이미지 분석', sel.img_analysis), ('review', '리뷰 분석', sel.rev_analysis)] %}
