@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 상품 수집기{% endblock %}
+{% block body %}
+<div class="empty">
+  <p>{{ message }}</p>
+  <p><a class="btn btn-sm" href="{{ u(back) }}">← 돌아가기</a></p>
+</div>
+{% endblock %}

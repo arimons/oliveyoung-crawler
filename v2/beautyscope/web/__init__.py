@@ -228,6 +228,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
             "videos": (p.get("extra") or {}).get("videos") or [],
             "ingredients": analyze.split_ingredients(p.get("ingredients") or ""),
             "notice": p.get("notice") or [],
+            "has_image_analysis": bool(queue.latest_analysis(site, pid, "image")),
             "reviews": all_reviews[(page - 1) * per: page * per], "page": page,
             "pages": max(1, -(-len(all_reviews) // per)),
             "img_analysis": queue.latest_analysis(site, pid, "image"),
@@ -343,7 +344,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         md = report_md(site, pid)
         lines = md.splitlines()
         return render(request, "report.html", "analysis", body=report.md_to_html("\n".join(lines[1:]), shift=0),
-                      site=site, pid=pid, title=lines[0].lstrip("# ") if lines else pid)
+                      site=site, pid=pid, title=lines[0].lstrip("# ") if lines else pid,
+                      has_image_analysis=bool(queue.latest_analysis(site, pid, "image")))
 
     @app.get("/report/{site}/{pid}/download")
     def report_download(site: str, pid: str):
@@ -382,7 +384,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return body
 
     @app.get("/report/{site}/{pid}/pptx")
-    def report_pptx(site: str, pid: str):
+    def report_pptx(request: Request, site: str, pid: str):
         """신제품 커미티 양식에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다."""
         _check_site(site); _check_pid(pid)
         p = store().get_product(site, pid)
@@ -397,7 +399,11 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
                                      int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
                                      photo=_main_photo(site, pid, p), split=conf.get("split", slides.SPLIT))
         except slides.SlideError as e:
-            raise HTTPException(409, str(e))
+            # 링크를 눌러 온 사람에게 JSON 대신 이유와 돌아갈 곳을 보여 준다
+            resp = render(request, "message.html", "analysis", title="PPTX 내보내기", message=str(e),
+                          back=f"/analysis?sel={site}:{quote(pid)}")
+            resp.status_code = 409
+            return resp
         name = f"committee_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
         return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                         headers={"Content-Disposition": f"attachment; filename=\"{name}\""})

@@ -72,6 +72,7 @@
           </form>
           {% if p.url %}<a class="btn btn-sm" href="{{ p.url }}" target="_blank" rel="noopener noreferrer">사이트에서 열기 ↗</a>{% endif %}
           <a class="btn btn-sm" href="{{ base_url }}/export.zip">내려받기 (zip)</a>
+          {% with has_image_analysis=sel.has_image_analysis, b_site=sel.site, b_pid=sel.pid %}{% include "_pptx_button.html" %}{% endwith %}
         </div>
       </div>
     </div>

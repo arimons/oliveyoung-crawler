@@ -6,7 +6,7 @@
     <a class="btn btn-sm" href="{{ u('/analysis') }}?sel={{ site }}:{{ pid|urlencode }}">← AI 분석으로</a>
     <div class="end">
       <a class="btn btn-sm" href="{{ u('/report/' ~ site ~ '/' ~ (pid|urlencode) ~ '/download') }}">.md 내려받기</a>
-      <a class="btn btn-sm" href="{{ u('/report/' ~ site ~ '/' ~ (pid|urlencode) ~ '/pptx') }}">PPT 초안</a>
+      {% with has_image_analysis=has_image_analysis, b_site=site, b_pid=pid %}{% include "_pptx_button.html" %}{% endwith %}
       <button class="btn btn-primary btn-sm" type="button" onclick="window.print()">인쇄 · PDF로 저장</button>
     </div>
   </div>

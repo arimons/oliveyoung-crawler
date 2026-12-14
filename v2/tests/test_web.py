@@ -177,6 +177,17 @@ class WebPages(unittest.TestCase):
         r = self.c.get("/report/oliveyoung/A0001/pptx")
         self.assertEqual(r.status_code, 409)
         self.assertIn("양식", r.text)
+        self.assertIn("돌아가기", r.text)                       # JSON 이 아니라 화면으로 안내
+
+    def test_pptx_button_per_product(self):
+        pages = ("/products/oliveyoung/A0001", "/analysis?sel=oliveyoung:A0001", "/report/oliveyoung/A0001")
+        for path in pages:                                      # 분석 전: 막힌 버튼
+            html = self.c.get(path).text
+            self.assertIn("PPTX 내보내기", html, path)
+            self.assertNotIn("/report/oliveyoung/A0001/pptx", html, path)
+        JobQueue(self.db).add_analysis("oliveyoung", "A0001", "image", "m", "p", "## 1. 슬라이드 제목\n제목", {})
+        for path in pages:                                      # 분석 뒤: 이 상품의 내려받기 링크
+            self.assertIn("/report/oliveyoung/A0001/pptx", self.c.get(path).text, path)
 
     def test_unchanged_default_prompt_is_not_frozen(self):
         # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 저장하지 않는다
