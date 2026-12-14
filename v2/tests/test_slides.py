@@ -142,6 +142,14 @@ class SlidesTest(unittest.TestCase):
         prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD)))
         self.assertEqual([sh.name for sh in prs.slides[0].shapes if sh.shape_type == 13], ["아이콘"])
 
+    def test_sections_paired_even_when_names_differ(self):
+        # 고시 표는 'PDRN', AI 는 '로제 피디알엔 …' 처럼 표기가 달라 낱말이 안 겹친다
+        self.assertEqual(slides.assign_sections([["마데카소사이드 마스크"], ["로제 피디알엔 마스크 모공 결광"]],
+                                                ["PDRN", "마데카소사이드"]), ["마데카소사이드", "PDRN"])
+        # 3절 짧은 이름이 있으면 그것으로도 맞춘다
+        self.assertEqual(slides.assign_sections([["가 마스크", "알파"], ["나 마스크", "베타"], ["다 마스크", "감마"]],
+                                                ["감마", "알파", "베타"]), ["알파", "베타", "감마"])
+
     def test_single_product_keeps_title(self):
         md = IMAGE_MD.split("## 3.")[0] + "## 3. 인사이트\n인사이트 : 하나\n\n## 4. 제형 성분 분석\n**알파 진정 마스크**\n● 하나\n"
         prs = Presentation(io.BytesIO(slides.build_pptx(self.tpl, {**PRODUCT, "ingredients": "정제수, 알파"}, md, "")))

@@ -148,20 +148,31 @@ def lines_for(text: str, index: int, names: list[str], keep_head: bool = False) 
     return out
 
 
-def _ingredients_for(product: dict, name: str, many: bool) -> str:
-    """전성분 글. 묶음 상품이면 고시 표의 구역 이름이 가장 잘 맞는 구역만."""
-    raw = " ".join((product.get("ingredients") or "").split())
-    if not many:
-        return raw
-    rows = split_ingredients(product.get("ingredients") or "")
+def ingredient_sections(product: dict) -> dict[str, list[str]]:
+    """전성분을 고시 표의 구역(묶음 상품의 제품)별로. 구역이 없으면 빈 dict."""
     secs: dict[str, list[str]] = {}
-    for r in rows:
+    for r in split_ingredients(product.get("ingredients") or ""):
         if r.get("section"):
             secs.setdefault(r["section"], []).append(r["ingredient"])
-    if not secs:
-        return ""
-    best = max(secs, key=lambda s: _match(name, s))
-    return ", ".join(secs[best]) if _match(name, best) else ""
+    return secs
+
+
+def assign_sections(labels: list[list[str]], sections: list[str]) -> list[str]:
+    """제품마다 전성분 구역 하나를 짝짓는다. labels[i] 는 i번째 제품을 부르는 이름들
+    (4절의 제품명, 3절의 짧은 이름 등). 이름이 겹치는 낱말로 먼저 짝짓고, 남은 제품과 구역이
+    하나씩이면 그 둘을 짝짓는다('로제 피디알엔'과 'PDRN'처럼 표기가 달라 낱말이 안 겹치는 경우)."""
+    out = [""] * len(labels)
+    free = list(sections)
+    scored = sorted(((sum(_match(n, s) for n in names), i, s) for i, names in enumerate(labels) for s in sections),
+                    reverse=True)
+    for score, i, s in scored:
+        if score and not out[i] and s in free:
+            out[i] = s
+            free.remove(s)
+    left = [i for i, s in enumerate(out) if not s]
+    if len(left) == 1 and len(free) == 1:
+        out[left[0]] = free[0]
+    return out
 
 
 def _title_for(title: str, name: str) -> str:
@@ -179,6 +190,10 @@ def build_slides(product: dict, image_md: str, review_md: str) -> list[dict]:
     blocks = product_blocks(sec.get("4", ""))
     names = [b["name"] for b in blocks if b["name"]]
     many = len(blocks) > 1
+    secs = ingredient_sections(product) if many else {}
+    short = [g[0] for g in groups(sec.get("3", "")) if g[0]]      # 3절의 짧은 이름 (예: PDRN)
+    labels = [[b["name"]] + ([short[i]] if len(short) == len(blocks) else []) for i, b in enumerate(blocks)]
+    chosen = assign_sections(labels, list(secs))
     title = " ".join(_lines(sec.get("1", ""))) or " ".join(x for x in (product.get("brand"), product.get("name")) if x)
     band = _lines(sec.get("2", ""))[:2]
     review_key = next((k for k in rev if k.startswith("슬라이드 요약")), None)
@@ -199,7 +214,7 @@ def build_slides(product: dict, image_md: str, review_md: str) -> list[dict]:
             left.append((name, 11, True, 0))
         if body and not body[0].startswith(("●", "※")):
             left.append((body.pop(0), 10.5, False, 1))   # 메인 카피
-        inci = _ingredients_for(product, name, many)
+        inci = ", ".join(secs.get(chosen[i], [])) if many else " ".join((product.get("ingredients") or "").split())
         if inci:
             left.append((inci, 7, False, 1))
         left += [(x, 7 if x.startswith("※") else 10, x.startswith("●"), 1) for x in body]
