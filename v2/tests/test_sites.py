@@ -17,7 +17,7 @@ from beautyscope.sites import ADAPTERS, site_for_url
 from beautyscope.sites.amazon import Amazon, _amazon_date, _helpful
 from beautyscope.sites.common import bazaarvoice_reviews, keep_newer, powerreviews_reviews, split_inci
 from beautyscope.sites.sephora import Sephora
-from beautyscope.sites.ulta import Ulta
+from beautyscope.sites.ulta import Ulta, property_ingredients
 from beautyscope.sites.oliveyoung import OliveYoung
 from beautyscope.models import Product
 
@@ -384,6 +384,14 @@ class LatestMacFixTest(unittest.TestCase):
         self.assertEqual(asp["quotes"][0]["review_id"], "R1TDU2OL2KRYDT")
         self.assertIn("Keeps my skin soft", asp["quotes"][0]["text"])
         self.assertTrue(out["reviews_need_sign_in"])
+
+
+class UltaIngredientsTest(unittest.TestCase):
+    def test_property_ingredients_rejoins_split_numbers(self):
+        html = ('{"@type":"PropertyValue","name":"Skin Type","value":["Dry","Oily"]},'
+                '{"@type":"PropertyValue","name":"Product Ingredients","value":["Water"," Glycerin"," 1","2-Hexanediol"," Niacinamide"]}')
+        self.assertEqual(property_ingredients(html), "Water, Glycerin, 1,2-Hexanediol, Niacinamide")
+        self.assertEqual(property_ingredients("<html></html>"), "")
 
 
 class SephoraBalancedReviewsTest(unittest.TestCase):

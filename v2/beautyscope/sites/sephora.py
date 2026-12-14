@@ -31,7 +31,7 @@ from bs4 import BeautifulSoup
 from ..models import Product, Review
 from .base import SiteAdapter
 from .common import (KEY_PATTERNS, bazaarvoice_reviews, bazaarvoice_stats, browser_capture_urls, dedupe, deep_find,
-                     deep_find_dict, embedded_json, keep_newer, ld_products, load_site_keys, price_value, save_debug,
+                     deep_find_dict, embedded_json, keep_newer, balanced_plan, ld_products, load_site_keys, price_value, save_debug,
                      save_site_keys, script_urls, split_inci, strip_tags, to_int)
 
 log = logging.getLogger("beautyscope.sephora")
@@ -48,16 +48,6 @@ BV_SCRIPT_RE = re.compile(r"""https?://(?:apps|display)\.(?:ugc\.)?bazaarvoice\.
 # 리뷰 서비스(Bazaarvoice) 정렬 값
 BV_SORTS = {"latest": "SubmissionTime:desc", "useful": "Helpfulness:desc", "low_rating": "Rating:asc"}
 
-
-def balanced_plan(max_reviews: int) -> list[tuple[str, str, int]]:
-    """올리브영과 같은 비율(도움 40% · 낮은 별점 40% · 최신 20%). 세포라는 정렬별 개수 한도가 없다."""
-    if max_reviews <= 0:
-        return []
-    useful = round(max_reviews * 0.4)
-    low = round(max_reviews * 0.4)
-    latest = max(0, max_reviews - useful - low)
-    return [(k, label, n) for k, label, n in (("useful", "도움순", useful), ("low_rating", "낮은 별점순", low),
-                                              ("latest", "최신순", latest)) if n > 0]
 
 
 DEFAULT_REVIEW_API: dict = {

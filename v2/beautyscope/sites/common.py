@@ -366,3 +366,16 @@ def browser_capture_urls(page_url: str, url_contains: str, scroll_text: Iterable
         b.goto(page_url, wait=wait)
         b.scroll_until(lambda: bool(seen), max_scrolls=25, pause=1.5)
     return dedupe(seen)
+
+
+def balanced_plan(max_reviews: int) -> list[tuple[str, str, int]]:
+    """리뷰 균형 수집 비율(도움 40% · 낮은 별점 40% · 최신 20%). 정렬 이름은 useful·low_rating·latest.
+    올리브영은 비로그인 한도 때문에 자체 계획(정렬당 100개 상한)을 쓰고, 세포라·얼타는 이것을 쓴다."""
+    if max_reviews <= 0:
+        return []
+    useful = round(max_reviews * 0.4)
+    low = round(max_reviews * 0.4)
+    latest = max(0, max_reviews - useful - low)
+    return [(k, label, n) for k, label, n in (("useful", "도움순", useful), ("low_rating", "낮은 별점순", low),
+                                              ("latest", "최신순", latest)) if n > 0]
+

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+import json
 import re
 from typing import Any, Optional
 from urllib.parse import parse_qs, quote, urlparse
@@ -22,7 +23,7 @@ from bs4 import BeautifulSoup
 
 from ..models import Product, Review
 from .base import SiteAdapter
-from .common import (browser_capture_urls, dedupe, deep_find, embedded_json, keep_newer, ld_products, load_site_keys,
+from .common import (balanced_plan, browser_capture_urls, dedupe, deep_find, embedded_json, keep_newer, ld_products, load_site_keys,
                      powerreviews_reviews, powerreviews_rollup, price_value, save_debug, save_site_keys, split_inci,
                      strip_tags, to_int)
 
@@ -33,6 +34,9 @@ UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 PR_KEY_RE = re.compile(r"""(?:apiKey|api_key|apikey)["']?\s*[:=]\s*["'](""" + UUID + ")", re.I)
 PR_MERCHANT_RE = re.compile(r"""(?:merchantId|merchant_id)["']?\s*[:=]\s*["']?(\d{3,9})""", re.I)
 MEDIA_RE = re.compile(r"https?://media\.ulta\.com/i/ulta/([0-9A-Za-z_]+)")
+
+# 리뷰 서비스(PowerReviews) 정렬 값
+PR_SORTS = {"latest": "Newest", "useful": "MostHelpful", "low_rating": "LowestRating"}
 
 DEFAULT_REVIEW_API: dict = {
     "url": "https://display.powerreviews.com/m/{merchant_id}/l/en_US/product/{page_id}/reviews",
@@ -136,6 +140,8 @@ class Ulta(SiteAdapter):
 
         sections = {name: self._section(soup, blobs, name) for name in ("Details", "How To Use", "Ingredients")}
         summary = self._summary(soup)
+        if not sections["Ingredients"]:
+            sections["Ingredients"] = property_ingredients(html)   # 닫힌 펼침 칸은 HTML 에 없다(2026-12-14 확인)
         inci, highlights = split_inci(sections["Ingredients"])
         p.ingredients = inci
         if highlights:
@@ -224,18 +230,42 @@ class Ulta(SiteAdapter):
             save_site_keys(self.site, {"pr_api_key": key, "pr_merchant_id": merchant})
         return key, merchant
 
+    supports_review_sort = True
+
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
-                known_ids: Optional[set] = None) -> list[Review]:
+                known_ids: Optional[set] = None, sort: str = "latest") -> list[Review]:
+        """sort: latest · useful · low_rating · balanced(도움 40 · 낮은 별점 40 · 최신 20). PowerReviews 의 sort 값으로 받는다."""
         pid = self.parse_id(product_id)
         key, merchant = self._review_keys(pid, product_id)
         api = {**DEFAULT_REVIEW_API, **(self.config.get("review_api") or {})}
+        args = (pid, key, merchant, api, since, known_ids)
+        if sort != "balanced":
+            return self._reviews_once(*args, PR_SORTS.get(sort, PR_SORTS["latest"]), max_reviews, set())
+        out: list[Review] = []
+        seen: set[str] = set()
+        parts = []
+        for k, label, quota in balanced_plan(max_reviews):
+            bucket = self._reviews_once(*args, PR_SORTS[k], quota, seen)
+            out += bucket
+            parts.append(f"{label} {len(bucket)}")
+        self.last_review_stop = " · ".join(parts)
+        return out[:max_reviews]
+
+    def _reviews_once(self, pid, key, merchant, api, since, known_ids, pr_sort: str, quota: int,
+                      seen: set) -> list[Review]:
+        """정렬 하나로 quota 개까지. 최신순만 저장된 리뷰·since 에 닿으면 멈추고, 다른 정렬은 이미 받은 것만 건너뛴다."""
+        chronological = pr_sort == "Newest"
         size = int(api.get("page_size", 25))
         page_id = str(self.config.get("pr_page_id") or pid)
+        known = set(known_ids or ())
         out: list[Review] = []
         for page in range(int(api.get("max_pages", 80))):
+            if len(out) >= quota:
+                break
             vals = {"merchant_id": merchant, "page_id": page_id, "api_key": key, "size": size, "offset": page * size}
-            r = self.http.get(api["url"].format(**vals),
-                              params={k: str(v).format(**vals) for k, v in api["params"].items()},
+            params = {k: str(v).format(**vals) for k, v in api["params"].items()}
+            params["sort"] = pr_sort
+            r = self.http.get(api["url"].format(**vals), params=params,
                               referer=self.base_url + "/", expect_html=False,
                               headers={"Accept": "application/json", "Origin": self.base_url})
             try:
@@ -244,17 +274,22 @@ class Ulta(SiteAdapter):
                 save_debug(self.site, "reviews", r.text)
                 break
             batch = powerreviews_reviews(self.site, pid, payload)
-            if page == 0:
+            if page == 0 and not seen and not out:
                 log.info("리뷰 서비스 기준 %s", powerreviews_rollup(payload))
                 if not batch:
                     save_debug(self.site, "reviews", r.text)
-            keep, reached = keep_newer(batch, since, known_ids)
-            out += keep
-            if reached or len(out) >= max_reviews or len(batch) < size:
+            if chronological:
+                keep, reached = keep_newer(batch, since, known_ids)
+            else:
+                keep, reached = [rv for rv in batch if rv.review_id not in known], False
+            keep = [rv for rv in keep if rv.review_id not in seen]
+            seen.update(rv.review_id for rv in keep)
+            out += keep[:quota - len(out)]
+            if reached or len(batch) < size:
                 break
-            if since and batch and batch[-1].date and batch[-1].date < since:
+            if chronological and since and batch and batch[-1].date and batch[-1].date < since:
                 break
-        return out[:max_reviews]
+        return out
 
 
 def _float(v: Any) -> Optional[float]:
@@ -262,3 +297,26 @@ def _float(v: Any) -> Optional[float]:
         return round(float(v), 2)
     except (TypeError, ValueError):
         return None
+
+
+PROPERTY_INGREDIENTS_RE = re.compile(
+    r'"name"\s*:\s*"Product Ingredients"\s*,\s*"value"\s*:\s*(\[[^\]]*\])')
+
+
+def property_ingredients(html: str) -> str:
+    """페이지 구조화 데이터의 {"name": "Product Ingredients", "value": [...]} 를 전성분 한 줄로.
+    얼타가 쉼표로 미리 잘라 둬 '1,2-Hexanediol' 이 "1", "2-Hexanediol" 로 갈라져 있으므로 숫자만 있는 조각은 다음 조각과 붙인다."""
+    m = PROPERTY_INGREDIENTS_RE.search(html or "")
+    if not m:
+        return ""
+    try:
+        parts = [str(x).strip() for x in json.loads(m.group(1)) if str(x).strip()]
+    except ValueError:
+        return ""
+    out: list[str] = []
+    for x in parts:
+        if out and re.fullmatch(r"\d+", out[-1]) and re.match(r"\d", x):
+            out[-1] = out[-1] + "," + x
+        else:
+            out.append(x)
+    return ", ".join(out)
