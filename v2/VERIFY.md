@@ -192,3 +192,11 @@
 - 아마존: 이름, 59 USD, 평점 4.3, 리뷰 108개 정상. 리뷰 글 목록은 'Sign in to see customer reviews' 로 로그인 필요 → 로그인하지 않음. 로그인 없이 보이는 별점 분포, 요약, 항목 5개(보습 14/12/2 등)와 발췌문 4개씩을 `extra` 에 저장. 이 페이지엔 전성분(INCI)이 없고 핵심 성분(PDRN, 히알루론산)만 있음.
 - 다음 확인: 맥에서 `git pull` 후 세포라 `--no-browser product`, `--no-browser reviews`.
 
+
+### 2026-12-14 09:30 apsim-01 세포라 확인 (코드 6ee9ec8, --no-browser, 명령 사이 30초, 확인 화면 없음)
+- probe --product: 메인 200(907KB) ok, 상품 ok(XMD Stem III Clinical Recovery, $59, 평점 4.90, 리뷰 322). 상품 페이지에서 리뷰 서비스 열쇠를 찾아 data/site_keys.json 에 저장, 리뷰 서비스(api.bazaarvoice.com) 200
+- 검색은 여전히 2.5KB 작은 응답이라 0개(suspect). 이번 확인 범위 밖
+- reviews --max 20: 20개 가져와 20개 저장(요청 2번). 날짜 2026-10-01 - 11-26 최신순, 별점 1·3·5, 본문은 제목+내용, 빈 본문 0
+- skin_info 에 skinType·skinConcerns 와 IncentivizedReview(협찬)·StaffContext(직원) 표시가 들어옴. 협찬 리뷰는 분석 때 노이즈로 거를 수 있음
+- 재실행: 0 / 0 (저장된 리뷰에 닿아서 멈춤)
+- 결론: 세포라 상품·리뷰는 브라우저 없이 동작. 남은 것: 세포라 검색, 얼타·아마존 리뷰
