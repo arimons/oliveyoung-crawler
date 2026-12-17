@@ -186,5 +186,94 @@ class SlidesTest(unittest.TestCase):
             slides.build_pptx(self.tpl, PRODUCT, IMAGE_MD, "", shapes={"left": "없는 칸"})
 
 
+def make_lab5_template(path: Path) -> None:
+    """5랩 스터디 양식처럼: A4 가로 1장, 좌측 본문은 원본처럼 짧게(2.76cm) 두고 우측 본문은 11.3cm."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Cm(27.52), Cm(19.05)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    boxes = {
+        "제목 2": (0.56, 0.92, 26.40, 0.96),
+        "텍스트 개체 틀 5": (0.66, 2.23, 26.17, 1.60),
+        "텍스트 개체 틀 3": (0.66, 4.08, 12.86, 2.76),
+        "텍스트 개체 틀 12": (13.98, 4.36, 12.86, 11.30),
+        "텍스트 개체 틀 6": (2.96, 16.23, 23.87, 1.60),
+        "TextBox 8": (17.97, 18.17, 4.88, 0.71),
+    }
+    for name, (x, y, w, h) in boxes.items():
+        tb = s.shapes.add_textbox(Cm(x), Cm(y), Cm(w), Cm(h))
+        tb.name = name
+        tb.text_frame.text = "스킨케어5 Lab 박창현" if name == "TextBox 8" else "예시 글"
+        tb.text_frame.paragraphs[0].runs[0].font.size = Pt(10.5)
+    prs.save(path)
+
+
+class Lab5SlidesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tpl = Path(self.tmp.name) / "lab5_study.pptx"
+        make_lab5_template(self.tpl)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def texts(self, slide) -> dict:
+        return {sh.name: sh.text_frame.text for sh in slide.shapes if sh.has_text_frame}
+
+    def test_team_matching_and_author_format(self):
+        for yes in ("스킨케어5 Lab", "스킨케어5Lab", "스킨케어 5 Lab", "스킨5랩", "스킨케어5랩", "5 Lab", "5랩", "Skincare 5 Lab"):
+            self.assertTrue(slides.is_lab5_team(yes), yes)
+        for no in ("", "스킨케어2 Lab", "스킨케어1 Lab", "메이크업5 Lab", "제형연구팀"):
+            self.assertFalse(slides.is_lab5_team(no), no)
+        self.assertEqual(slides.format_lab5_author("김영희"), "스킨케어5 Lab 김영희")
+        self.assertEqual(slides.format_lab5_author("  "), "스킨케어5 Lab")
+
+    def test_lab5_slides_content_photo_and_author(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (400, 400), "navy").save(buf, "JPEG")
+        prs = Presentation(io.BytesIO(slides.build_lab5_pptx(
+            self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD, photo=buf.getvalue(), author_name="김영희")))
+        self.assertEqual(len(prs.slides), 2)
+        a, b = (self.texts(s) for s in prs.slides)
+        self.assertEqual(a["제목 2"], "[출시 ?] 알파 진정 마스크 (10,000 KRW / 24ml)")
+        self.assertIn("성분에 진심", a["텍스트 개체 틀 5"])
+        self.assertEqual(a["텍스트 개체 틀 6"], "알파 인사이트 문장")           # '인사이트 :' 접두사는 뗀다
+        self.assertEqual(b["텍스트 개체 틀 6"], "베타 인사이트 문장")
+        self.assertIn("[제형 · 성분 분석]", a["텍스트 개체 틀 3"])
+        self.assertIn("알파 50 PPM", a["텍스트 개체 틀 3"])
+        self.assertIn("[기술 소통 특징", a["텍스트 개체 틀 12"])
+        self.assertIn("촉촉함 호평", b["텍스트 개체 틀 12"])
+        self.assertEqual(a["TextBox 8"], "스킨케어5 Lab 김영희")
+        self.assertEqual(b["TextBox 8"], "스킨케어5 Lab 김영희")
+        self.assertIn("[리뷰 AI 분석]", prs.slides[0].notes_slide.notes_text_frame.text)
+
+        # 대표 이미지는 좌측 상단, 제형·성분 본문은 그 아래로 내려온다
+        s0 = prs.slides[0]
+        shp = {sh.name: sh for sh in s0.shapes}
+        pics = [sh for sh in s0.shapes if sh.shape_type == 13]
+        self.assertEqual(len(pics), 1)
+        pic, left, right = pics[0], shp["텍스트 개체 틀 3"], shp["텍스트 개체 틀 12"]
+        self.assertGreaterEqual(pic.top, right.top)
+        self.assertGreater(left.top, pic.top + pic.height)
+        self.assertLessEqual(abs((left.top + left.height) - (right.top + right.height)), 2)
+        filled = set(slides.LAB5_SHAPES.values())
+        faces = {r.font.name for sh in s0.shapes if sh.has_text_frame and sh.name in filled
+                 for para in sh.text_frame.paragraphs for r in para.runs}
+        self.assertEqual(faces, {slides.FONT_MEDIUM, slides.FONT_BOLD})
+
+    def test_lab5_without_photo_expands_left_column(self):
+        prs = Presentation(io.BytesIO(slides.build_lab5_pptx(self.tpl, PRODUCT, IMAGE_MD, REVIEW_MD, author_name="박창현")))
+        s0 = prs.slides[0]
+        shp = {sh.name: sh for sh in s0.shapes}
+        self.assertEqual([sh for sh in s0.shapes if sh.shape_type == 13], [])
+        self.assertEqual(shp["텍스트 개체 틀 3"].top, shp["텍스트 개체 틀 12"].top)
+        self.assertEqual(shp["텍스트 개체 틀 3"].height, shp["텍스트 개체 틀 12"].height)
+        self.assertEqual(shp["TextBox 8"].text_frame.text, "스킨케어5 Lab 박창현")
+
+    def test_lab5_missing_shape_explains_config(self):
+        with self.assertRaises(slides.SlideError) as ctx:
+            slides.build_lab5_pptx(self.tpl, PRODUCT, IMAGE_MD, "", shapes={"author": "없는 칸"})
+        self.assertIn("slides.lab5.shapes", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

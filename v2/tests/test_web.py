@@ -145,9 +145,9 @@ class WebPages(unittest.TestCase):
         from beautyscope.web import create_app
         self.tmp = Path(tempfile.mkdtemp())
         self.db = seed(self.tmp)
-        cfg = self.tmp / "cfg.json"
-        cfg.write_text("{}", encoding="utf-8")
-        self.app = create_app(self.db, str(cfg), start_workers=False)
+        self.cfg = self.tmp / "cfg.json"
+        self.cfg.write_text("{}", encoding="utf-8")
+        self.app = create_app(self.db, str(self.cfg), start_workers=False)
         self.c = TestClient(self.app)
 
     def test_pages_render(self):
@@ -310,6 +310,47 @@ class WebPages(unittest.TestCase):
             html = self.c.get(path).text
             self.assertIn("/report/oliveyoung/A0001/pptx", html, path)
             self.assertNotIn('pptx" download', html, path)               # 오류가 .txt 로 저장되지 않게
+
+    def test_pptx_routes_lab5_automatically_by_team(self):
+        import io
+        from urllib.parse import quote
+        from pptx import Presentation
+        from tests.test_slides import IMAGE_MD, make_lab5_template, make_template
+        comm_tpl = self.tmp / "committee.pptx"
+        lab5_tpl = self.tmp / "lab5_study.pptx"
+        make_template(comm_tpl)
+        make_lab5_template(lab5_tpl)
+        self.cfg.write_text(json.dumps({"slides": {"template": str(comm_tpl), "lab5": {"template": str(lab5_tpl)}}}),
+                            encoding="utf-8")
+        JobQueue(self.db).add_analysis("oliveyoung", "A0001", "image", "m", "p", IMAGE_MD, {})
+
+        # 다른 소속 → 커미티 양식
+        r_other = self.c.get("/report/oliveyoung/A0001/pptx",
+                             headers={"X-SM-Name": quote("홍길동"), "X-SM-Team": quote("스킨케어2 Lab")})
+        self.assertEqual(r_other.status_code, 200)
+        self.assertIn('filename="committee_oliveyoung_A0001_', r_other.headers["content-disposition"])
+
+        # 스킨케어5 Lab → 5랩 스터디 양식 + 작성자 자동 치환
+        r_lab5 = self.c.get("/report/oliveyoung/A0001/pptx",
+                            headers={"X-SM-Name": quote("김영희"), "X-SM-Team": quote("스킨케어5 Lab")})
+        self.assertEqual(r_lab5.status_code, 200)
+        self.assertIn('filename="lab5_oliveyoung_A0001_', r_lab5.headers["content-disposition"])
+        prs = Presentation(io.BytesIO(r_lab5.content))
+        texts = {sh.name: sh.text_frame.text for sh in prs.slides[0].shapes if sh.has_text_frame}
+        self.assertEqual(texts["TextBox 8"], "스킨케어5 Lab 김영희")
+
+        # 구 프록시처럼 X-SM-User('이름 (소속)')만 와도 5랩으로 분기
+        r_fallback = self.c.get("/report/oliveyoung/A0001/pptx",
+                                headers={"X-SM-User": quote("이철수 (스킨케어5 Lab)")})
+        self.assertEqual(r_fallback.status_code, 200)
+        self.assertIn('filename="lab5_oliveyoung_A0001_', r_fallback.headers["content-disposition"])
+        prs2 = Presentation(io.BytesIO(r_fallback.content))
+        texts2 = {sh.name: sh.text_frame.text for sh in prs2.slides[0].shapes if sh.has_text_frame}
+        self.assertEqual(texts2["TextBox 8"], "스킨케어5 Lab 이철수")
+
+        # 버튼은 하나만 유지하고 5랩 사용자에게는 툴팁 안내
+        html = self.c.get("/products/oliveyoung/A0001", headers={"X-SM-Team": quote("스킨케어5 Lab")}).text
+        self.assertIn("스킨케어5 Lab 스터디 양식으로 저장", html)
 
     def test_unchanged_default_prompt_is_not_frozen(self):
         # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 작업에 싣지 않는다

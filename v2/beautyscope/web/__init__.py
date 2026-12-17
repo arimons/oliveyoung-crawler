@@ -92,6 +92,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
     def render(request: Request, name: str, nav: str, **ctx) -> HTMLResponse:
         base = _prefix(request)
         ctx.setdefault("is_admin", is_admin(request))
+        ctx.setdefault("is_lab5", is_lab5(request))
         ctx.update(request=request, nav=nav, base=base, embedded=bool(request.headers.get("x-forwarded-prefix")),
                    u=lambda path="": base + path, static_v=_static_version())
         return templates.TemplateResponse(request, name, ctx)
@@ -103,6 +104,24 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         """요청한 사람. SM 이 로그인 사용자를 X-SM-User(퍼센트 인코딩)로 넘긴다. 수집기는 루프백에서만 받으므로 믿는다."""
         from urllib.parse import unquote
         return unquote(request.headers.get("x-sm-user") or "")[:80]
+
+    def who_profile(request: Request) -> tuple[str, str]:
+        """(이름, 소속). X-SM-Name·X-SM-Team 을 쓰고, 헤더가 없으면 X-SM-User('이름 (소속)')에서 뽑는다."""
+        from urllib.parse import unquote
+        if "x-sm-name" in request.headers or "x-sm-team" in request.headers:
+            return (unquote(request.headers.get("x-sm-name") or "").strip()[:40],
+                    unquote(request.headers.get("x-sm-team") or "").strip()[:50])
+        raw = who(request).strip()
+        m = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", raw)
+        if m:
+            return m.group(1).strip()[:40], m.group(2).strip()[:50]
+        return raw[:40], ""
+
+    def is_lab5(request: Request) -> bool:
+        """로그인 사용자가 스킨케어5 Lab 소속인지."""
+        _, team = who_profile(request)
+        lab5_conf = ((ops.load_config(config) or {}).get("slides") or {}).get("lab5") or {}
+        return slides.is_lab5_team(team, lab5_conf.get("teams"))
 
     def is_admin(request: Request) -> bool:
         """SM 관리자(소유자 경로 또는 관리자 역할)만 요청자를 본다. SM 이 X-SM-Admin: 1 로 알려 준다."""
@@ -450,7 +469,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     @app.get("/report/{site}/{pid}/pptx")
     def report_pptx(request: Request, site: str, pid: str):
-        """신제품 커미티 양식에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다."""
+        """신제품 커미티 양식(스킨케어5 Lab 사용자는 5랩 스터디 양식)에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다."""
         _check_site(site); _check_pid(pid)
         p = store().get_product(site, pid)
         if not p:
@@ -458,11 +477,27 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         img = queue.latest_analysis(site, pid, "image") or {}
         rev = queue.latest_analysis(site, pid, "review") or {}
         conf = (ops.load_config(config) or {}).get("slides") or {}
+        lab5_conf = conf.get("lab5") or {}
+        user_name, user_team = who_profile(request)
+        use_lab5 = slides.is_lab5_team(user_team, lab5_conf.get("teams"))
         try:
-            data = slides.build_pptx(conf.get("template") or slides.DEFAULT_TEMPLATE, p,
-                                     img.get("result") or "", rev.get("result") or "",
-                                     int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
-                                     photo=_main_photo(site, pid, p), split=conf.get("split", slides.SPLIT))
+            if use_lab5:
+                data = slides.build_lab5_pptx(
+                    lab5_conf.get("template") or slides.LAB5_DEFAULT_TEMPLATE, p,
+                    img.get("result") or "", rev.get("result") or "",
+                    int(lab5_conf.get("slide") or slides.LAB5_DEFAULT_SLIDE),
+                    lab5_conf.get("shapes"),
+                    photo=_main_photo(site, pid, p),
+                    author_name=user_name,
+                    team_label=lab5_conf.get("team_label") or slides.LAB5_TEAM_LABEL,
+                )
+            else:
+                data = slides.build_pptx(
+                    conf.get("template") or slides.DEFAULT_TEMPLATE, p,
+                    img.get("result") or "", rev.get("result") or "",
+                    int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
+                    photo=_main_photo(site, pid, p), split=conf.get("split", slides.SPLIT),
+                )
         except Exception as e:  # noqa: BLE001 - 링크를 눌러 온 사람에게 맨 500 대신 이유와 돌아갈 곳을 보여 준다
             known = isinstance(e, slides.SlideError)
             if not known:
@@ -472,7 +507,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
                           back=f"/analysis?sel={site}:{quote(pid)}")
             resp.status_code = 409 if known else 500
             return resp
-        name = f"committee_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
+        prefix = "lab5" if use_lab5 else "committee"
+        name = f"{prefix}_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
         return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                         headers={"Content-Disposition": f"attachment; filename=\"{name}\""})
 

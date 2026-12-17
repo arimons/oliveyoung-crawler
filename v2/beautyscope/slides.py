@@ -1,11 +1,12 @@
-"""신제품 커미티 PPT 초안: 회사 양식 PPTX 의 제품 슬라이드 칸에 AI 분석 결과를 채운다.
+"""신제품 커미티·5랩 스터디 PPT 초안: 회사 양식 PPTX 의 제품 슬라이드 칸에 AI 분석 결과를 채운다.
 
-- 양식 원본은 회사 자료라 저장소에 넣지 않는다. 서버의 data/templates/committee.pptx (beautyscope.json 의
-  "slides": {"template": …} 로 바꿀 수 있음)를 읽는다.
-- 양식의 제품 슬라이드 한 장(slide, 기본 3번째)을 기준으로 상품 안의 제품마다 한 장씩 만들고, 나머지 슬라이드는 지운다.
-  기준 슬라이드의 예시 제품 사진은 지우고(작은 아이콘만 남김) 사진 칸(PHOTO)에 상품 대표 이미지를 넣는다.
-  아래 좌·우 칸은 기본 반반(SPLIT)으로 다시 나눈다. 글꼴은 회사 글꼴 Arita Dotum KR Medium/Bold 두 가지만 쓴다.
-- 칸은 도형 이름으로 찾는다(SHAPES). 양식이 바뀌어 이름이 다르면 설정의 "shapes" 로 덮어쓴다.
+- 양식 원본은 회사 자료라 저장소에 넣지 않는다. 서버의 data/templates/committee.pptx (스킨케어5 Lab 사용자는
+  data/templates/lab5_study.pptx, beautyscope.json 의 "slides" 로 바꿀 수 있음)를 읽는다.
+- 양식의 제품 슬라이드 한 장(커미티 기본 3번째, 5랩 기본 1번째)을 기준으로 상품 안의 제품마다 한 장씩 만들고, 나머지 슬라이드는 지운다.
+  커미티 양식은 사진 칸(PHOTO)에 대표 이미지를 넣고 아래 좌·우 칸을 반반(SPLIT)으로 나눈다.
+  5랩 양식은 좌측 상단에 대표 이미지, 그 아래에 제형·성분 분석을 넣고 우하단 작성자를 '스킨케어5 Lab <이름>'으로 바꾼다.
+  글꼴은 회사 글꼴 Arita Dotum KR Medium/Bold 두 가지만 쓴다.
+- 칸은 도형 이름으로 찾는다(SHAPES / LAB5_SHAPES). 양식이 바뀌어 이름이 다르면 설정의 "shapes" 로 덮어쓴다.
 - 칸의 글자 모양(글꼴·색·정렬)은 각 칸의 첫 문단을 본떠 유지하고, 크기·굵기만 정한다.
 - 분석 전문(이미지·리뷰)은 슬라이드 노트에 넣는다. AI 는 부르지 않는다(이미 저장된 분석 결과만 쓴다).
 """
@@ -38,6 +39,43 @@ GAP_CM = 0.3
 ICON_MAX_CM = 1.5                 # 이보다 작은 그림은 양식 아이콘으로 보고 남긴다
 RIGHT_HEAD = "기술 소통 특징 (효능/소재) · 소비자 반응"
 VIRAL_LINE = "● SNS 바이럴 콘텐츠·특이점: (작성)"
+
+LAB5_DEFAULT_TEMPLATE = "data/templates/lab5_study.pptx"
+LAB5_DEFAULT_SLIDE = 1
+LAB5_TEAM_LABEL = "스킨케어5 Lab"
+LAB5_TEAM_KEYS = ("스킨케어5lab", "스킨5lab", "스킨케어5랩", "스킨5랩", "skincare5lab")
+LAB5_SHAPES = {
+    "title": "제목 2",            # [출시] 제품명 (가격 / 용량)
+    "band": "텍스트 개체 틀 5",     # 상단 요약: 핵심 문장 2줄
+    "insight": "텍스트 개체 틀 6",  # 하단 인사이트 칸
+    "left": "텍스트 개체 틀 3",     # 좌측 본문 (위 대표 이미지 + 아래 제형·성분 분석)
+    "right": "텍스트 개체 틀 12",   # 우측 본문 (기술 소통 특징 + 소비자 반응)
+    "author": "TextBox 8",        # 우하단 작성자 (스킨케어5 Lab ㅇㅇㅇ)
+}
+LAB5_PHOTO_HEIGHT_CM = 3.7
+LAB5_PHOTO_GAP_CM = 0.25
+
+
+def _norm_team(text: str) -> str:
+    return re.sub(r"[\s\-_/]+", "", (text or "")).lower()
+
+
+def is_lab5_team(team: str, keys: list[str] | tuple[str, ...] | None = None) -> bool:
+    """소속이 스킨케어5 Lab 계열인지 판별한다(공백·대소문자·표기 차이를 흡수)."""
+    norm = _norm_team(team)
+    if not norm:
+        return False
+    if norm in ("5lab", "5랩"):
+        return True
+    targets = [_norm_team(k) for k in (keys if keys else LAB5_TEAM_KEYS) if _norm_team(k)]
+    return any(k in norm for k in targets)
+
+
+def format_lab5_author(name: str, team_label: str = LAB5_TEAM_LABEL) -> str:
+    """하단 작성자 표기: '스킨케어5 Lab 홍길동'. 이름이 없으면 팀 이름만."""
+    label = (team_label or LAB5_TEAM_LABEL).strip()
+    person = (name or "").strip()
+    return f"{label} {person}" if person else label
 
 
 class SlideError(Exception):
@@ -351,14 +389,11 @@ def _split_columns(slide, shapes: dict, split: float) -> None:
         s.left, s.width = x0 + lw + gap, x1 - (x0 + lw + gap)
 
 
-def _put_photo(slide, box_name: str, photo: bytes | None) -> None:
-    """대표 이미지를 사진 칸 안에 비율을 지켜 가운데 맞춰 넣는다. 칸 도형은 그대로 둔다(테두리)."""
+def _prepare_photo(photo: bytes | None) -> tuple[bytes, int, int] | None:
+    """python-pptx 가 넣을 수 있는 PNG/JPEG 바이트와 (가로, 세로) 크기. 못 읽으면 None."""
     if not photo:
-        return
+        return None
     from PIL import Image
-    box = _shape(slide, box_name)
-    if box is None:
-        return
     try:
         with Image.open(io.BytesIO(photo)) as im:
             iw, ih = im.size
@@ -368,23 +403,45 @@ def _put_photo(slide, box_name: str, photo: bytes | None) -> None:
                 im.convert("RGBA").save(buf, "PNG")
             else:
                 im.convert("RGB").save(buf, "JPEG", quality=90)
-            photo = buf.getvalue()
+            return buf.getvalue(), iw, ih
     except (OSError, ValueError):
-        return                      # 사진을 못 읽으면 사진 칸만 비우고 초안은 만든다
-    pad = int(box.height * 0.04)
-    bw, bh = box.width - 2 * pad, box.height - 2 * pad
+        return None
+
+
+def _place_photo(slide, left: int, top: int, width: int, height: int, photo: bytes | None,
+                 pad_ratio: float = 0.04) -> bool:
+    """지정 사각형 안에 비율을 지켜 가운데 맞춰 대표 이미지를 넣는다. 성공하면 True."""
+    prepared = _prepare_photo(photo)
+    if not prepared:
+        return False
+    img_bytes, iw, ih = prepared
+    pad = int(height * pad_ratio)
+    bw, bh = max(1, width - 2 * pad), max(1, height - 2 * pad)
     scale = min(bw / iw, bh / ih)
     w, h = int(iw * scale), int(ih * scale)
-    slide.shapes.add_picture(io.BytesIO(photo), box.left + (box.width - w) // 2, box.top + (box.height - h) // 2, w, h)
+    slide.shapes.add_picture(io.BytesIO(img_bytes), left + (width - w) // 2, top + (height - h) // 2, w, h)
+    return True
 
 
-def _fill(slide, data: dict, shapes: dict) -> None:
+def _put_photo(slide, box_name: str, photo: bytes | None) -> None:
+    """대표 이미지를 사진 칸 안에 비율을 지켜 가운데 맞춰 넣는다. 칸 도형은 그대로 둔다(테두리)."""
+    box = _shape(slide, box_name)
+    if box is None:
+        return
+    _place_photo(slide, box.left, box.top, box.width, box.height, photo)
+
+
+def _remove_sample_photos(slide) -> None:
     from pptx.util import Cm
     for shp in list(slide.shapes):
         if shp.shape_type == 13 and (shp.width > Cm(ICON_MAX_CM) or shp.height > Cm(ICON_MAX_CM)):
             shp._element.getparent().remove(shp._element)    # 예시 제품 사진
         elif shp.shape_type == 6:                              # 예시 사진 묶음
             shp._element.getparent().remove(shp._element)
+
+
+def _fill(slide, data: dict, shapes: dict) -> None:
+    _remove_sample_photos(slide)
     missing = [k for k, n in shapes.items() if _shape(slide, n) is None]
     if missing:
         raise SlideError("양식에서 칸을 못 찾았어요: " + ", ".join(f"{k}({shapes[k]})" for k in missing)
@@ -402,21 +459,65 @@ def _fill(slide, data: dict, shapes: dict) -> None:
     slide.notes_slide.notes_text_frame.text = data["notes"]
 
 
-def build_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
-               slide_no: int = DEFAULT_SLIDE, shapes: dict | None = None,
-               photo: bytes | None = None, split: float = SPLIT) -> bytes:
-    """photo: 대표 이미지(바이트). 없으면 사진 칸을 비워 둔다. split: 아래 좌측 칸 너비 비율."""
+def _fill_lab5(slide, data: dict, shapes: dict) -> None:
+    """5랩 스터디 양식: 좌측 상단에 대표 이미지, 그 아래 제형·성분 분석, 우하단에 '스킨케어5 Lab <이름>'."""
+    from pptx.util import Cm
+    _remove_sample_photos(slide)
+    missing = [k for k, n in shapes.items() if _shape(slide, n) is None]
+    if missing:
+        raise SlideError("5랩 양식에서 칸을 못 찾았어요: " + ", ".join(f"{k}({shapes[k]})" for k in missing)
+                         + ". beautyscope.json 의 slides.lab5.shapes 로 도형 이름을 알려 주세요.")
+    _set_lines(_shape(slide, shapes["title"]), [(data["title"], 14, True)])
+    band_shp = _shape(slide, shapes["band"])
+    band_lines = [(x, 10.5, True) for x in data["band"]] or [("", 10.5, True)]
+    _set_lines(band_shp, fit(band_lines, band_shp.width.cm, band_shp.height.cm, min_pt=8.0))
+    ins_shp = _shape(slide, shapes["insight"])
+    ins_text = re.sub(r"^인사이트\s*:\s*", "", data["insight"]).strip()
+    ins_lines = [(ins_text, 10.5, False)] if ins_text else [("", 10.5, False)]
+    _set_lines(ins_shp, fit(ins_lines, ins_shp.width.cm, ins_shp.height.cm, min_pt=8.0))
+
+    left, right = _shape(slide, shapes["left"]), _shape(slide, shapes["right"])
+    col_left, col_w = left.left, left.width
+    col_top = right.top
+    col_h = max(left.height, right.height)
+    photo_h = min(Cm(LAB5_PHOTO_HEIGHT_CM), int(col_h * 0.35))
+    gap = Cm(LAB5_PHOTO_GAP_CM)
+    if _place_photo(slide, col_left, col_top, col_w, photo_h, data.get("photo"), pad_ratio=0.02):
+        left.left, left.width = col_left, col_w
+        left.top, left.height = col_top + photo_h + gap, col_h - photo_h - gap
+    else:
+        left.left, left.width = col_left, col_w
+        left.top, left.height = col_top, col_h
+
+    left_lines = [("[제형 · 성분 분석]", 10.5, True, 0)] + data["left"]
+    _set_lines(left, fit(left_lines, left.width.cm, left.height.cm))
+    right_lines = [(f"[{RIGHT_HEAD}]", 10.5, True)] + data["right"]
+    _set_lines(right, fit(right_lines, right.width.cm, right.height.cm))
+    author = format_lab5_author(data.get("author_name") or "", data.get("team_label") or LAB5_TEAM_LABEL)
+    _set_lines(_shape(slide, shapes["author"]), [(author, 10.5, True)])
+    slide.notes_slide.notes_text_frame.text = data["notes"]
+
+
+def _load_template(template: str | Path, image_md: str, slide_no: int, conf_key: str):
     from pptx import Presentation
     path = Path(template)
     if not path.exists():
-        raise SlideError(f"PPT 양식 파일이 서버에 없어요 ({path}). 양식을 그 자리에 두거나 beautyscope.json 의 slides.template 을 고쳐 주세요.")
+        raise SlideError(f"PPT 양식 파일이 서버에 없어요 ({path}). 양식을 그 자리에 두거나 beautyscope.json 의 {conf_key} 을 고쳐 주세요.")
     if not image_md:
         raise SlideError("이미지 AI 분석을 먼저 해 주세요. 초안의 칸은 그 결과로 채워요.")
-    shapes = {**SHAPES, **(shapes or {})}
     prs = Presentation(str(path))
     n = len(prs.slides)
     if not 1 <= slide_no <= n:
         raise SlideError(f"양식에 {slide_no}번째 슬라이드가 없어요 (전체 {n}장).")
+    return prs, n
+
+
+def build_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
+               slide_no: int = DEFAULT_SLIDE, shapes: dict | None = None,
+               photo: bytes | None = None, split: float = SPLIT) -> bytes:
+    """photo: 대표 이미지(바이트). 없으면 사진 칸을 비워 둔다. split: 아래 좌측 칸 너비 비율."""
+    prs, n = _load_template(template, image_md, slide_no, "slides.template")
+    shapes = {**SHAPES, **(shapes or {})}
     base = prs.slides[slide_no - 1]
     pages = build_slides(product, image_md, review_md)
     copies = [base] + [_clone_slide(prs, base) for _ in pages[1:]]
@@ -424,6 +525,26 @@ def build_pptx(template: str | Path, product: dict, image_md: str, review_md: st
     for slide, data in zip(copies, pages):
         _fill(slide, {**data, "photo": photo, "split": split}, shapes)
     for i in reversed(range(n)):          # 기준 슬라이드 말고 양식의 나머지 슬라이드는 지운다
+        if i != slide_no - 1:
+            _drop_slide(prs, i)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def build_lab5_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
+                    slide_no: int = LAB5_DEFAULT_SLIDE, shapes: dict | None = None,
+                    photo: bytes | None = None, author_name: str = "",
+                    team_label: str = LAB5_TEAM_LABEL) -> bytes:
+    """스킨케어5 Lab 스터디 양식 PPTX 초안."""
+    prs, n = _load_template(template, image_md, slide_no, "slides.lab5.template")
+    shapes = {**LAB5_SHAPES, **(shapes or {})}
+    base = prs.slides[slide_no - 1]
+    pages = build_slides(product, image_md, review_md)
+    copies = [base] + [_clone_slide(prs, base) for _ in pages[1:]]
+    for slide, data in zip(copies, pages):
+        _fill_lab5(slide, {**data, "photo": photo, "author_name": author_name, "team_label": team_label}, shapes)
+    for i in reversed(range(n)):
         if i != slide_no - 1:
             _drop_slide(prs, i)
     buf = io.BytesIO()
