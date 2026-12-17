@@ -258,6 +258,8 @@ class WebPages(unittest.TestCase):
         self.assertIn("홍길동", self.c.get("/jobs?lane=net", headers={"X-SM-Admin": "1"}).text)
         self.assertNotIn("수집 요청: 홍길동", self.c.get("/products/oliveyoung/A0001").text)
         self.assertIn("수집 요청: 홍길동", self.c.get("/products/oliveyoung/A0001", headers={"X-SM-Admin": "1"}).text)
+        self.assertNotIn("created_by", self.c.get("/api/jobs").json()["jobs"][0])
+        self.assertEqual(self.c.get("/api/jobs", headers={"X-SM-Admin": "1"}).json()["jobs"][0]["created_by"], "홍길동")
 
     def test_rating_stored_with_two_decimals(self):
         s = Store(self.db)

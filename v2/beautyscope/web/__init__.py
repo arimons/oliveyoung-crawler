@@ -175,8 +175,11 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return go(request, back if back.startswith("/") and not back.startswith("//") else "/collect")
 
     @app.get("/api/jobs")
-    def api_jobs(limit: int = 30):
-        return JSONResponse({"active": queue.active_count(), "jobs": queue.recent(min(limit, 200))})
+    def api_jobs(request: Request, limit: int = 30):
+        jobs = queue.recent(min(limit, 200))
+        if not is_admin(request):
+            jobs = [{k: v for k, v in j.items() if k != "created_by"} for j in jobs]
+        return JSONResponse({"active": queue.active_count(), "jobs": jobs})
 
     @app.get("/api/status")
     def api_status():
