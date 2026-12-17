@@ -197,7 +197,7 @@ class WebPages(unittest.TestCase):
         self.assertEqual(q.setting("prompt_image"), "")
         html = self.c.get("/analysis?sel=oliveyoung:A0001").text
         self.assertNotIn("내 지시문", html)
-        self.assertIn("신제품 커미티 슬라이드", html)                    # 기본 지시문
+        self.assertIn("PPT 슬라이드 칸", html)                          # 기본 지시문
 
     def test_rerun_info_and_asked_note(self):
         # 처음에는 되물을 것이 없고, 요청하면 안내 문구와 대기 중 표시, 결과가 있으면 지난 결과 시각과 바뀐 것을 싣는다
