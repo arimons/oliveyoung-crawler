@@ -171,6 +171,8 @@ class WebPages(unittest.TestCase):
         page = self.c.get("/collect", headers={"X-Forwarded-Prefix": "/tools/collector"}).text
         self.assertIn('href="/tools/collector/products"', page)
         self.assertIn("← 일정관리", page)
+        self.assertIn('href="/manual/collector"', page)   # SM이 내주는 사용 매뉴얼
+        self.assertNotIn("/manual/collector", self.c.get("/collect").text)   # 단독 실행 때는 링크가 없다
         # 이상한 접두사는 무시
         r = self.c.get("/", headers={"X-Forwarded-Prefix": "//evil.example"}, follow_redirects=False)
         self.assertEqual(r.headers["location"], "/collect")

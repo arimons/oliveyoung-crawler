@@ -20,6 +20,7 @@
       <a href="{{ u('/analysis') }}" class="{{ 'on' if nav == 'analysis' }}">AI 분석 · 보고서</a>
     </nav>
     <div class="topbar-end">
+      {% if embedded %}<a class="back-link" href="/manual/collector" target="_blank" rel="noopener" title="사용 매뉴얼을 새 탭에서 엽니다">사용 매뉴얼 ↗</a>{% endif %}
       <span class="badge run" id="active-badge" hidden><span class="dot"></span><span id="active-n">0</span>개 진행 중</span>
       <button class="icon-btn" type="button" id="theme-btn" title="화면 밝기 바꾸기" aria-label="화면 밝기 바꾸기">◐</button>
     </div>
