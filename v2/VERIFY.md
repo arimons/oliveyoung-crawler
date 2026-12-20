@@ -44,6 +44,35 @@
 5. reviews 다시 : 새로 저장 0개
 6. export "<주소>" : 상품 JSON 과 전성분 CSV
 
+## 아마존 전성분 확인 (2026-12-20 추가, 브랜치 feat/amazon-ingredients)
+
+만든 세션에서는 amazon.com 이 네트워크 설정으로 막혀 있어서, 2026-12-13 맥에서 수집기가 받은 IOPE 상품 페이지(HTML 그대로)와 가짜 페이지 테스트로만 확인했어요.
+
+받아 둔 IOPE 페이지에서 확인한 것
+- 처음 받는 HTML 에는 아래쪽 'Important information' 칸(#important-information)이 없어요. 화면을 내리면 불러오는 칸이라서예요. 대신 위쪽 '빠른 보기' 사본(#pqv-important-information)에 같은 글이 있어요. 예전 코드는 아래 칸만 봐서, 전성분이 있는 상품도 비었을 가능성이 커요.
+- IOPE 세럼은 그 사본에도 Safety Information, Directions 만 있고 Ingredients 가 없어요. 'Product specifications' 표의 'Active Ingredients: Retinol'(판매자가 채운 칸, 실제와 다름)과 A+ 질문 답의 핵심 성분 소개(PDRN, 히알루론산, Allanto complex)뿐이라 이 상품은 페이지 글로는 전성분을 얻을 수 없어요.
+
+바뀐 것
+- 전성분을 찾는 곳: 'Important information'(아래 칸, 빠른 보기 사본, 식품형 성분 칸) → 상품 정보 표의 Ingredients 줄 → 'Ingredients' 라고 적힌 그 밖의 칸 → About this item·상품 설명·A+ 글 속 'Ingredients: …'. 리뷰 칸, 'Key Ingredients' 는 뺌
+- 쉼표로 나뉜 성분이 5개 이상일 때만 전성분으로 봄. 선크림 같은 OTC 는 '[Active] …' '[Inactive] …' 두 묶음
+- 상품 extra: ingredients_source(찾은 곳), ingredients_missing(글에 없음), active_ingredients, ingredient_image_hints(설명 이름에 ingredient 가 든 A+ 그림)
+- 상품 정보 탭에 Directions·Safety Information 과 오른쪽 'Product specifications' 표(Skin Type, Item Form …)도 들어감
+- 웹 화면 전성분 탭: 글에 없으면 "이 상품 페이지 글에는 전성분이 없어요" 안내
+
+순서 (맥 또는 apsim-01, v2 폴더, 명령 사이 30초 이상, 확인 화면이 나오면 멈춤)
+```
+git fetch origin && git checkout feat/amazon-ingredients && git pull
+python -m beautyscope --no-browser --db data/verify.db product "https://www.amazon.com/dp/B0GMRSG6YF"
+python -m beautyscope --no-browser --db data/verify.db product "https://www.amazon.com/dp/B0HC75TBFX"
+python -m beautyscope --no-browser --db data/verify.db product "https://www.amazon.com/dp/B0BBSP2JNQ"
+```
+1. IOPE(B0GMRSG6YF): 마지막 줄에 "이 상품 페이지 글에는 전성분이 없어요 … 'Active Ingredients' 칸: Retinol" 이 나오면 정상
+2. medicube(B0HC75TBFX), SimplyVital(B0BBSP2JNQ): "전성분 N개"와 "전성분 찾은 곳" 이 나오는지, 아마존 화면(Product information > Ingredients)의 성분과 첫·끝 성분이 같은지
+3. 아마존 화면에는 Ingredients 가 보이는데 수집기가 "글에 없어요"라고 하면, 그 상품으로 아래를 돌려 data/probe_raw/ 의 product HTML 을 보내 주세요
+```
+python -m beautyscope --no-browser probe --product "https://www.amazon.com/dp/<ASIN>" --save-raw
+```
+
 ## 진행 기록
 
 2026-12-12 맥(가정 네트워크)에서 probe --compare 결과

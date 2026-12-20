@@ -10,7 +10,9 @@
 수집 범위
 - 사진: 상품 갤러리 큰 사진(hiRes) → extra["gallery_images"].
 - 상세 설명 이미지: 'From the brand' / 'Product description' 의 A+ 이미지 → detail_images (올리브영처럼 이어 붙임).
-- 전성분: 'Important information' 의 Ingredients 칸.
+- 전성분: 'Important information' 의 Ingredients 칸(아래 칸 또는 위쪽 '빠른 보기' 사본), 상품 정보 표의 Ingredients 줄,
+  'About this item'·상품 설명·A+ 글 속 'Ingredients: …' (find_ingredients). 2026-12-13 맥에서 받은 IOPE 페이지는
+  글 어디에도 전성분이 없었다(핵심 성분 소개와 판매자가 채운 'Active Ingredients: Retinol' 뿐) → ingredients_missing.
 - 리뷰: 2026-12-13 맥에서 받은 페이지는 리뷰 칸이 'Sign in to see customer reviews' 였다(리뷰 글 0개).
   로그인 없이 보이는 것: 별점 분포(%), 'Customers say' 요약, 항목별(보습·효과·광채 …) 언급 수·긍부정 수·요약과
   리뷰 발췌문 몇 줄(리뷰 번호 포함) → product 가 extra 에 저장. 리뷰 글이 페이지에 있으면 reviews 가 읽는다.
@@ -39,6 +41,17 @@ BARE_RE = re.compile(r"^(?=.*\d)[A-Z0-9]{10}$", re.I)
 HIRES_RE = re.compile(r'"hiRes"\s*:\s*"(https://[^"]+)"')
 LARGE_RE = re.compile(r'"large"\s*:\s*"(https://[^"]+)"')
 PIXEL = ("grey-pixel", "transparent-pixel", "pixel.gif", "spacer", "1x1")
+# 'Important information' 이 실리는 곳: 아래쪽 칸(옛 이름·새 이름), 위쪽 빠른 보기 사본, 식품형 성분 칸
+INFO_BOXES = ("#important-information, #importantInformation_feature_div, #pqv-important-information,"
+              " #nutritionalInfoAndIngredients_feature_div")
+# 전성분 칸 이름. 'Key Ingredients' 는 핵심 성분 소개라서 뺀다.
+ING_LABEL_RE = re.compile(r"^(?:full |complete |all )?(?:(?:in)?active )?ingredients?(?: list)?\s*:?$", re.I)
+INLINE_ING_RE = re.compile(r"(?<![A-Za-z] )(?<![A-Za-z])((?:full |complete )?(?:(?:in)?active )?ingredients?(?: list)?)\s*[:：]\s*",
+                           re.I)
+STOP_RE = re.compile(r"\n\s*\n|\b(?:Directions|How to use|Caution|Warnings?|Safety Information|Legal Disclaimer|"
+                     r"Key Ingredients?|Free of|Size)\s*[:：]", re.I)
+SKIP_IDS = re.compile(r"customer-reviews|cm-cr-|reviewsMedley|ask-btf|nile-inline|sims-|similarities|"
+                      r"rhf|sp_detail|desktop-dp-sims|anonCarousel|HLCXComparisonWidget|navFooter")
 
 
 def _clean(s: str) -> str:
@@ -147,14 +160,18 @@ class Amazon(SiteAdapter):
 
         info = self._important_info(soup)
         bullets = [_clean(li.get_text(" ")) for li in soup.select("#feature-bullets li, #featurebullets_feature_div li")]
+        if not bullets:     # 아래쪽 칸이 늦게 불러와져 없을 때는 위쪽 '빠른 보기' 사본
+            bullets = [_clean(li.get_text(" ")) for li in soup.select("#pqv-feature-bullets li")]
         bullets = [b for b in bullets if b and not b.lower().startswith("make sure this fits")]
-        desc = soup.select_one("#productDescription")
+        desc = soup.select_one("#productDescription") or soup.select_one("#pqv-description > div")
         facts = self._details(soup)
-        ing_raw = info.get("Ingredients") or facts.get("Ingredients", "")
-        inci, highlights = split_inci(ing_raw)
-        p.ingredients = inci
-        if highlights:
-            p.extra["ingredient_highlights"] = highlights
+        ing = self.find_ingredients(soup, info, facts, bullets, _clean(desc.get_text(" ")) if desc else "")
+        p.ingredients = ing.pop("ingredients", "")
+        p.extra.update(ing)
+        if p.ingredients:
+            log.info("아마존 전성분: %s 에서 읽음.", p.extra.get("ingredients_source"))
+        else:
+            log.info("아마존 페이지 글에 전성분이 없어요(%s). 이미지에만 있을 수 있어요.", asin)
         items = {"About this item": "\n".join(bullets), "Product description": _clean(desc.get_text(" ")) if desc else ""}
         items.update({k: v for k, v in info.items()})
         items.update({k: v for k, v in facts.items() if k not in items})
@@ -256,37 +273,50 @@ class Amazon(SiteAdapter):
 
     @staticmethod
     def _important_info(soup: BeautifulSoup) -> dict:
-        """'Important information' 칸: Ingredients / Directions / Safety Information / Legal Disclaimer."""
-        box = soup.select_one("#important-information")
-        out = {}
-        if not box:
-            return out
-        for h in box.find_all(["h4", "h3", "h5"]):
-            title = _clean(h.get_text())
-            parts = []
-            for sib in h.find_next_siblings():
-                if sib.name in ("h4", "h3", "h5"):
-                    break
-                parts.append(sib.get_text("\n", strip=True))
-            text = "\n".join(x for x in parts if x).strip()
-            if text:
-                out[title] = text
-        if not out:          # 구조가 다를 때: 'Ingredients' 다음 글자
-            txt = box.get_text("\n", strip=True)
-            m = re.search(r"Ingredients\s*\n(.+?)(?:\n(?:Directions|Safety Information|Legal Disclaimer)\b|$)", txt, re.S)
-            if m:
-                out["Ingredients"] = m.group(1).strip()
+        """'Important information' 칸: Ingredients / Directions / Safety Information / Legal Disclaimer.
+
+        2026-12-13 맥에서 받은 IOPE 페이지(수집기가 받은 그대로의 HTML)에는 아래쪽 #important-information 이 없었다.
+        그 칸은 화면을 내리면 불러오고, 처음 HTML 에는 위쪽 '빠른 보기' 사본 #pqv-important-information
+        (h2 제목 + h3 소제목 + p 글)만 있었다. 그래서 세 곳을 모두 본다. 먼저 찾은 칸의 글을 쓴다.
+        """
+        out: dict = {}
+        for box in soup.select(INFO_BOXES):
+            for h in box.find_all(["h3", "h4", "h5"]):
+                title = _clean(h.get_text())
+                if not title:
+                    continue
+                parts = []
+                for sib in h.find_next_siblings():
+                    if sib.name in ("h2", "h3", "h4", "h5"):
+                        break
+                    parts.append(sib.get_text("\n", strip=True))
+                text = "\n".join(x for x in parts if x).strip()
+                if text:
+                    out.setdefault(title, text)
+            if "Ingredients" not in out:      # 구조가 다를 때: 'Ingredients' 다음 글자
+                txt = box.get_text("\n", strip=True)
+                m = re.search(r"(?:^|\n)Ingredients\s*:?\s*\n(.+?)(?:\n(?:Directions|Safety Information|Legal Disclaimer|"
+                              r"Indications|Warnings?)\b|$)", txt, re.S)
+                if m:
+                    out["Ingredients"] = m.group(1).strip()
         return out
 
     @staticmethod
     def _details(soup: BeautifulSoup) -> dict:
-        """상단 표(Brand, Item Form …)와 'Product details' 목록."""
+        """상단 표(Brand, Item Form …), 'Product details' 목록, 오른쪽에서 열리는 'Product specifications' 표
+        (Features & Specs / Item details / Materials & Care …, 2026-12 페이지는 table.prodDetTable)."""
         out = {}
         for tr in soup.select("#productOverview_feature_div tr, #productDetails_techSpec_section_1 tr,"
-                              " #productDetails_detailBullets_sections1 tr"):
+                              " #productDetails_detailBullets_sections1 tr, table.prodDetTable tr"):
             cells = tr.find_all(["th", "td"])
             if len(cells) >= 2:
                 k, v = _clean(cells[0].get_text(" ")), _clean(cells[-1].get_text(" "))
+                if k and v and k != "Customer Reviews":
+                    out.setdefault(k, v)
+        for row in soup.select(".product-facts-detail"):
+            left, right = row.select_one(".a-col-left"), row.select_one(".a-col-right")
+            if left is not None and right is not None:
+                k, v = _clean(left.get_text(" ")), _clean(right.get_text(" "))
                 if k and v:
                     out.setdefault(k, v)
         for li in soup.select("#detailBullets_feature_div li"):
@@ -296,6 +326,86 @@ class Amazon(SiteAdapter):
                 v = _clean(li.get_text(" ")).split(":", 1)[-1].strip()
                 if k and v and "Customer Reviews" not in k:
                     out.setdefault(k, v)
+        return out
+
+    @classmethod
+    def find_ingredients(cls, soup: BeautifulSoup, info: dict, facts: dict, bullets: list[str], desc: str) -> dict:
+        """페이지 글에서 전성분을 찾는다. 돌려주는 값:
+        ingredients(전성분 글), ingredients_source(찾은 곳), ingredient_highlights(전성분 앞 설명 줄),
+        active_ingredients(미국 의약외품식 'Active Ingredients' 칸 글), ingredients_missing(글에 없을 때 True),
+        ingredient_image_hints(글이 없을 때, 설명 그림 이름에 ingredient 가 들어간 A+ 이미지).
+
+        찾는 곳 (앞쪽이 우선):
+          1. 'Important information' 의 Ingredients (아래 칸 또는 위쪽 빠른 보기 사본)
+          2. 상품 정보 표(Product specifications / Product details)의 Ingredients 줄
+          3. 그 밖에 'Ingredients' 라고만 적힌 제목·칸 바로 다음 글 (리뷰 칸 제외)
+          4. 'About this item'·상품 설명·A+ 글 속 'Ingredients: …'
+        'Active Ingredients: Retinol' 처럼 판매자가 채운 짧은 칸은 전성분이 아니다(2026-12-13 IOPE 페이지).
+        그래서 쉼표로 나뉜 성분이 5개 이상이고 대부분 짧은 이름일 때만 전성분으로 본다.
+        선크림 같은 OTC 제품은 Active + Inactive 를 '[Active] …' '[Inactive] …' 두 줄로 붙인다.
+        """
+        cands: list[tuple[str, str, str]] = []          # (찾은 곳, 칸 이름, 글)
+        for k, v in info.items():
+            if ING_LABEL_RE.match(k):
+                cands.append(("important information", k, v))
+        for k, v in facts.items():
+            if ING_LABEL_RE.match(k):
+                cands.append(("product details", k, v))
+        for el in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "th", "b", "strong", "label", "span"]):
+            label = _clean(el.get_text(" "))
+            if len(label) > 40 or not ING_LABEL_RE.match(label) or el.find_parent(attrs={"id": SKIP_IDS}):
+                continue
+            if el.find_parent(attrs={"data-hook": "review"}):
+                continue
+            val = _value_after(el)
+            if val:
+                cands.append(("page", label.rstrip(" :"), val))
+        texts = [("about this item", b) for b in bullets] + [("product description", desc)]
+        for box in soup.select("#aplus_feature_div, #aplusBrandStory_feature_div"):
+            for t in box.find_all(["p", "li", "span", "div"]):
+                if t.find(["p", "li", "div"]):        # 가장 안쪽 글만
+                    continue
+                txt = t.get_text("\n", strip=True)
+                if "ngredient" in txt:
+                    texts.append(("A+ text", txt))
+        for src, txt in texts:
+            for m in INLINE_ING_RE.finditer(txt or ""):
+                val = STOP_RE.split(txt[m.end():], 1)[0]
+                cands.append((src, _clean(m.group(1)), val))
+
+        out: dict = {}
+        full = inactive = active = None
+        for src, label, text in cands:
+            low = label.lower()
+            inci, notes = split_inci(text)
+            if "inactive" in low:
+                if inactive is None and looks_like_inci(inci):
+                    inactive = (src, inci, notes)
+            elif "active" in low:
+                if active is None and _clean(text):
+                    active = (src, _clean(text))
+            elif full is None and looks_like_inci(inci):
+                full = (src, inci, notes)
+        if active:
+            out["active_ingredients"] = active[1]
+        if full:
+            out.update(ingredients=full[1], ingredients_source=full[0])
+            if full[2]:
+                out["ingredient_highlights"] = full[2]
+        elif inactive:
+            body = " ".join(inactive[1].split("\n"))
+            out.update(ingredients=(f"[Active] {active[1]}\n[Inactive] {body}" if active else body),
+                       ingredients_source=inactive[0])
+        else:
+            out["ingredients_missing"] = True
+            hints = []
+            for img in soup.select("#aplus_feature_div img, #aplusBrandStory_feature_div img, #aplus img"):
+                if "ngredient" in (img.get("alt") or ""):
+                    u = img.get("data-src") or img.get("src") or ""
+                    if u.startswith("http") and not any(x in u for x in PIXEL):
+                        hints.append(u)
+            if hints:
+                out["ingredient_image_hints"] = dedupe(hints)
         return out
 
     # ── 리뷰 (상품 페이지에 나온 것만) ────────────────────
@@ -354,6 +464,58 @@ class Amazon(SiteAdapter):
                                 "images": [u for u in imgs if u]}, ensure_ascii=False),
             ))
         return out
+
+
+def looks_like_inci(text: str) -> bool:
+    """전성분 목록처럼 보이는지: 쉼표로 나뉜 이름이 5개 이상이고, 6단어 넘는 긴 문장 조각이 20% 이하."""
+    items = [x.strip() for x in _split_commas(" ".join((text or "").split("\n"))) if x.strip()]
+    if len(items) < 5:
+        return False
+    long_ = sum(1 for x in items if len(x.split()) > 6 or len(x) > 80)
+    return long_ <= len(items) * 0.2
+
+
+def _split_commas(text: str) -> list[str]:
+    """괄호 안 쉼표는 나누지 않는다 ('Water (Aqua, Eau), Glycerin' → 2개)."""
+    out, depth, cur = [], 0, []
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth:
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur)); cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return out
+
+
+def _value_after(el) -> str:
+    """'Ingredients' 라고 적힌 칸의 값: 표의 옆 칸, 왼쪽·오른쪽 칸 줄의 오른쪽, 같은 목록 줄의 나머지, 아니면 다음 형제들."""
+    if el.name == "th":
+        td = el.find_next_sibling("td")
+        return td.get_text("\n", strip=True) if td else ""
+    left = el.find_parent(class_="a-col-left")
+    if left is not None:
+        right = left.find_next_sibling(class_="a-col-right")
+        return right.get_text("\n", strip=True) if right else ""
+    li = el.find_parent("li")
+    if li is not None:
+        rest = _clean(li.get_text(" "))
+        lab = _clean(el.get_text(" "))
+        return rest[len(lab):].lstrip(" :：") if rest.startswith(lab) else ""
+    parts = []
+    for sib in el.find_next_siblings():
+        if sib.name in ("h1", "h2", "h3", "h4", "h5", "h6") or (sib.name in ("b", "strong", "span") and
+                                                               len(_clean(sib.get_text())) < 40 and
+                                                               re.match(r"^[A-Z][\w &]+:?$", _clean(sib.get_text()))):
+            break
+        parts.append(sib.get_text("\n", strip=True))
+    text = "\n".join(x for x in parts if x).strip()
+    if not text and el.next_sibling and isinstance(el.next_sibling, str):
+        text = el.next_sibling.strip(" :：\n")
+    return text
 
 
 CURRENCY_SIGNS = (("KRW", "KRW"), ("₩", "KRW"), ("JPY", "JPY"), ("¥", "JPY"), ("€", "EUR"), ("£", "GBP"),

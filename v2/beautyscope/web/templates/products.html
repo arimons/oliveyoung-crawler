@@ -126,6 +126,7 @@
         </section>
         {% endfor %}
       </div>
+      {% elif (sel.p.extra or {}).get('ingredients_missing') %}<div class="empty">이 상품 페이지 글에는 전성분이 없어요. 상세 이미지에만 실려 있을 수 있어요.{% if (sel.p.extra or {}).get('active_ingredients') %} 판매자가 적은 'Active Ingredients' 칸: {{ sel.p.extra.active_ingredients }}{% endif %}</div>
       {% else %}<div class="empty">전성분이 아직 없어요.</div>{% endif %}
     {% elif sel.tab == 'notice' %}
       {% for t in sel.notice %}

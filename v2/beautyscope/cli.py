@@ -254,6 +254,13 @@ def cmd_product(args) -> int:
         n_ing = len(analyze.split_ingredients(p.ingredients))
         print(f"상세 설명 이미지 {len(p.detail_images)}장 ({p.extra.get('description_type') or '종류 모름'}), "
               f"상품정보 고시 표 {len(p.notice)}개, 전성분 {n_ing}개", file=sys.stderr)
+        if p.extra.get("ingredients_source"):
+            print(f"전성분 찾은 곳: {p.extra['ingredients_source']}", file=sys.stderr)
+        elif p.extra.get("ingredients_missing"):
+            hint = len(p.extra.get("ingredient_image_hints") or [])
+            print("이 상품 페이지 글에는 전성분이 없어요" + (f" (설명 이름에 ingredient 가 든 그림 {hint}장)" if hint else "")
+                  + (f". 'Active Ingredients' 칸: {p.extra['active_ingredients']}" if p.extra.get("active_ingredients") else ""),
+                  file=sys.stderr)
         gallery = p.extra.get("gallery_images") or []
         if gallery:
             print(f"상품 사진 {len(gallery)}장", file=sys.stderr)

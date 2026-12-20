@@ -269,6 +269,67 @@ class AmazonTest(unittest.TestCase):
         self.assertEqual(items["Directions"], "Apply 2-3 drops.")
         self.assertEqual(items["Item Form"], "Liquid")
 
+    def _ing(self, body: str):
+        html = ('<html><body><span id="productTitle">Test Serum</span>'
+                '<div id="corePrice_feature_div"><span class="a-offscreen">$10.00</span></div>' + body + '</body></html>')
+        return bare(Amazon).parse_product("B000TEST01", html)
+
+    def test_ingredients_from_quick_view_copy(self):
+        # 2026-12-13 맥에서 받은 페이지처럼 아래 칸(#important-information)은 없고 위쪽 빠른 보기 사본만 있을 때
+        p = self._ing('<div id="pqv-important-information" data-target="#importantInformation_feature_div">'
+                      '<h2>Important Information</h2><h3>Ingredients</h3><p>' + INCI + '</p>'
+                      '<h3>Directions</h3><p>Apply at night.</p></div>')
+        self.assertEqual(p.ingredients, INCI)
+        self.assertEqual(p.extra["ingredients_source"], "important information")
+        self.assertEqual(p.notice[0]["items"]["Directions"], "Apply at night.")
+        self.assertNotIn("ingredients_missing", p.extra)
+
+    def test_ingredients_from_spec_table_row(self):
+        p = self._ing('<div id="voyager-ns-desktop-side-sheet-content"><h1>Materials &amp; Care</h1>'
+                      '<table class="a-keyvalue prodDetTable"><tr><th class="prodDetSectionEntry"> Ingredients </th>'
+                      '<td class="prodDetAttrValue"> ' + INCI + ' </td></tr></table></div>')
+        self.assertEqual(p.ingredients, INCI)
+        self.assertEqual(p.extra["ingredients_source"], "product details")
+
+    def test_short_active_ingredients_is_not_full_list(self):
+        # IOPE 페이지: 판매자가 채운 'Active Ingredients: Retinol' 한 줄, 핵심 성분 소개 글만 있음 → 전성분 없음
+        p = self._ing('<table class="prodDetTable"><tr><th> Active Ingredients </th><td> Retinol </td></tr></table>'
+                      '<div id="feature-bullets"><ul><li>Key Ingredients: PDRN, Hyaluronic Acid, Allantoin, Ceramide NP,'
+                      ' Panthenol, Niacinamide</li></ul></div>'
+                      '<div id="aplus_feature_div"><img alt="Full ingredients list" data-src="https://m.media-amazon.com/images/S/aplus-media/ing.jpg">'
+                      '<img alt="How to use" data-src="https://m.media-amazon.com/images/S/aplus-media/use.jpg"></div>')
+        self.assertEqual(p.ingredients, "")
+        self.assertTrue(p.extra["ingredients_missing"])
+        self.assertEqual(p.extra["active_ingredients"], "Retinol")
+        self.assertEqual(p.extra["ingredient_image_hints"], ["https://m.media-amazon.com/images/S/aplus-media/ing.jpg"])
+
+    def test_otc_active_and_inactive(self):
+        p = self._ing('<div id="important-information"><div class="a-section content"><h4>Active Ingredients</h4>'
+                      '<p>Zinc Oxide 20%</p></div><div class="a-section content"><h4>Inactive Ingredients</h4>'
+                      '<p>Water, Caprylic/Capric Triglyceride, Glycerin, Butyloctyl Salicylate, Cetearyl Alcohol, Tocopherol</p></div></div>')
+        self.assertEqual(p.ingredients, "[Active] Zinc Oxide 20%\n[Inactive] Water, Caprylic/Capric Triglyceride, "
+                                        "Glycerin, Butyloctyl Salicylate, Cetearyl Alcohol, Tocopherol")
+        from beautyscope.analyze import split_ingredients
+        rows = split_ingredients(p.ingredients)
+        self.assertEqual((rows[0]["section"], rows[0]["ingredient"]), ("Active", "Zinc Oxide 20%"))
+        self.assertEqual((rows[1]["section"], rows[1]["ingredient"], len(rows)), ("Inactive", "Water", 7))
+
+    def test_ingredients_written_in_bullets_or_description(self):
+        p = self._ing('<div id="feature-bullets"><ul><li>Gentle daily toner.</li>'
+                      '<li>INGREDIENTS: ' + INCI + ' Directions: pat into skin.</li></ul></div>')
+        self.assertEqual(p.ingredients, INCI)
+        self.assertEqual(p.extra["ingredients_source"], "about this item")
+        p = self._ing('<div id="productDescription"><p>Calming toner. Full Ingredients List: ' + INCI + '</p></div>')
+        self.assertEqual(p.extra["ingredients_source"], "product description")
+        self.assertEqual(p.ingredients, INCI)
+
+    def test_ingredients_in_aplus_text_and_review_ignored(self):
+        p = self._ing('<div data-hook="review"><span>Ingredients: water, glycerin, alcohol, fragrance, dye, oil</span></div>'
+                      '<div id="aplus_feature_div"><div class="aplus-v2"><h3>What\'s inside</h3>'
+                      '<p>Ingredients: ' + INCI + '</p></div></div>')
+        self.assertEqual(p.ingredients, INCI)
+        self.assertEqual(p.extra["ingredients_source"], "A+ text")
+
     def test_reviews(self):
         revs = bare(Amazon).parse_reviews("B0GMRSG6YF", AMAZON_HTML)
         self.assertEqual([r.review_id for r in revs], ["R1ABC", "R2DEF"])
