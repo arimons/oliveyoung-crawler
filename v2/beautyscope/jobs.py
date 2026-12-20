@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import ops
-from .blocking import BlockedError, DailyCapReached, RateLimitedError
+from .blocking import BlockedError, DailyCapReached, RateLimitedError, SignInRequired
+from .cookies import CookieFileError
 
 log = logging.getLogger("beautyscope.jobs")
 
@@ -237,6 +238,10 @@ class Runner:
             self.q.finish(jid, "failed", "오늘 요청 한도에 닿음", error=str(e))
         except RateLimitedError as e:
             self.q.finish(jid, "failed", "사이트가 요청을 너무 많다고 거절함", error=str(e))
+        except SignInRequired as e:
+            self.q.finish(jid, "failed", "로그인 쿠키가 만료돼 멈춤", error=str(e))
+        except CookieFileError as e:
+            self.q.finish(jid, "failed", "로그인 쿠키 파일 문제", error=str(e))
         except Exception as e:  # noqa: BLE001 - 화면에 원인을 보여 주고 다음 작업으로 넘어간다
             log.error("작업 %s 실패\n%s", jid, traceback.format_exc())
             self.q.finish(jid, "failed", "오류로 멈춤", error=f"{type(e).__name__}: {e}")

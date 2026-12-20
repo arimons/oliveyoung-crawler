@@ -64,6 +64,11 @@ class DailyCapReached(RuntimeError):
     """하루 요청 한도에 도달했을 때."""
 
 
+class SignInRequired(RuntimeError):
+    """로그인이 필요한 화면(아마존 로그인 페이지 등)이 나왔을 때. 쿠키 파일을 새로 받아야 한다.
+    차단이 아니라서 쉬는 시간(쿨다운)은 걸지 않는다."""
+
+
 def page_title(text: str) -> str:
     m = re.search(r"<title[^>]*>(.*?)</title>", text or "", re.I | re.S)
     return re.sub(r"\s+", " ", m.group(1)).strip()[:120] if m else ""

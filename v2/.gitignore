@@ -4,3 +4,7 @@ __pycache__/
 data/
 exports/
 beautyscope.json
+# 로그인 쿠키 (계정 열쇠, 절대 올리지 않음)
+cookies*.txt
+*cookies*.txt
+*cookies*.json

@@ -68,7 +68,8 @@
     "_pr_api_key": ""
   },
   "amazon": {
-    "_설명": "설정할 것 없음. 리뷰는 상품 페이지에 보이는 것만 모아요(전체 목록은 아마존이 로그인을 요구)."
+    "_설명": "리뷰 목록은 로그인이 필요해요. 로그인 쿠키 파일(cookies.txt)을 기본 자리 ~/.config/beautyscope/amazon-cookies.txt 에 두면 이 설정 없이도 읽어요. 다른 자리면 밑줄을 지우고 경로를 적어요. README '아마존 리뷰: 로그인 쿠키'.",
+    "_cookies_file": "~/.config/beautyscope/amazon-cookies.txt"
   },
   "ai": {
     "_설명": "웹 화면의 AI 분석에 쓰는 OpenAI 호환 주소. apsim-01 의 llama-server 라면 base_url 에 그 주소의 /v1 까지 적어요(포트는 서버에 맞게). 열쇠가 필요하면 api_key_env 에 환경변수 이름을 적어요.",

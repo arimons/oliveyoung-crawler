@@ -38,7 +38,7 @@ _PREFIX_OK = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
 _SITE_OK = re.compile(r"^[a-z]+$")
 
 
-REVIEW_SORTS = ("balanced", "useful", "low_rating", "latest")
+REVIEW_SORTS = ("balanced", "useful", "low_rating", "latest", "stars")
 
 
 def _clean_sort(value: str) -> str:

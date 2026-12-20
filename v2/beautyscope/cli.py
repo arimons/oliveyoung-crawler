@@ -10,6 +10,7 @@
   stats      저장된 리뷰 통계
   export     리뷰 CSV/텍스트 + 상품 정보 JSON + 전성분 CSV 내보내기 (분석 입력용)
   cooldown   차단 쉬는 시간 확인/해제
+  cookie-check  아마존 로그인 쿠키 파일 확인 (값은 보여 주지 않음, 리뷰 한 쪽만 받아 로그인 상태 확인)
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ import time
 from pathlib import Path
 
 from . import analyze, ops
-from .blocking import BlockedError, DailyCapReached, RateLimitedError, is_queue_page, page_title, thin_page_reason
+from .blocking import BlockedError, DailyCapReached, RateLimitedError, SignInRequired, is_queue_page, page_title, thin_page_reason
+from .cookies import CookieFileError
 from .http import FetchSettings
 from .sites import ADAPTERS, site_for_url
 from .sites.base import SiteAdapter
@@ -290,7 +292,7 @@ def cmd_images(args) -> int:
 
 def cmd_reviews(args) -> int:
     ad = make_adapter(args)
-    got, added, known = ops.collect_reviews(ad, args.target, since=args.since, max_reviews=args.max)
+    got, added, known = ops.collect_reviews(ad, args.target, since=args.since, max_reviews=args.max, sort=args.sort)
     if known and not args.since:
         print(f"이미 모아 둔 리뷰 {known}개가 있어서, 그보다 새 리뷰만 가져왔습니다.", file=sys.stderr)
     stop = getattr(ad, "last_review_stop", "")
@@ -362,6 +364,43 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_cookie_check(args) -> int:
+    """아마존 쿠키 파일을 확인한다. 쿠키 값은 어디에도 쓰지 않고, 이름이 있는지와 개수만 알린다.
+    상품을 주면 그 상품의 리뷰 목록 첫 쪽(요청 1번)을 받아 로그인 상태로 보이는지까지 본다."""
+    import os
+    import stat
+    args.site = "amazon"
+    ad = make_adapter(args)
+    path = ad.cookie_file()
+    report = {"cookie_file": path or None}
+    if not path:
+        report["ok"] = False
+        report["message"] = (f"쿠키 파일을 정하지 않았어요. --amazon-cookies 경로, 환경변수 {ad.COOKIE_ENV}, "
+                             f"beautyscope.json 의 amazon.cookies_file, 또는 기본 위치 {ad.DEFAULT_COOKIE_FILE} 중 하나에 두세요.")
+        _print(report)
+        return 1
+    cookies = ad._load_cookies()
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    report.update(permissions=oct(mode), private=not (mode & 0o077), amazon_cookies=len(cookies),
+                  login_cookies=[k for k in ad.LOGIN_COOKIES if k in cookies])
+    ok = bool(report["login_cookies"])
+    if args.target:
+        asin = ad.parse_id(args.target)
+        r = ad._get(ad.review_page_url(asin, "recent", "all_stars", 1))
+        try:
+            ad.check_sign_in(r.url, r.text)
+            from .sites.amazon import review_total
+            n = len(ad.parse_reviews(asin, r.text))
+            report.update(asin=asin, signed_in=True, reviews_on_first_page=n, reviews_total=review_total(r.text))
+            ok = ok and n > 0
+        except SignInRequired as e:
+            report.update(asin=asin, signed_in=False, message=str(e))
+            ok = False
+    report["ok"] = ok
+    _print(report)
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="beautyscope", description="화장품 상품/리뷰 수집기")
     ap.add_argument("--db", default="data/beautyscope.db", help="SQLite 파일 위치")
@@ -369,6 +408,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--site", default="oliveyoung", choices=sorted(ADAPTERS))
     ap.add_argument("--no-browser", action="store_true", help="브라우저(Playwright) 대체 수집을 쓰지 않음")
     ap.add_argument("--show-browser", action="store_true", help="브라우저 창을 띄워서 보여 줌 (화면 있는 컴퓨터에서 확인용)")
+    ap.add_argument("--amazon-cookies", metavar="PATH",
+                    help="아마존 로그인 쿠키 파일(cookies.txt). 환경변수 BEAUTYSCOPE_AMAZON_COOKIES 와 같음")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -399,7 +440,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_images)
     p = sub.add_parser("reviews"); p.add_argument("target")
     p.add_argument("--since", help="YYYY-MM-DD 이후 리뷰만"); p.add_argument("--max", type=int, default=300)
+    p.add_argument("--sort", default="balanced", choices=("balanced", "useful", "low_rating", "latest", "stars"),
+                   help="리뷰 고르는 방식 (기본 balanced: 유용 40%%·낮은평점 40%%·최신 20%%). stars 는 아마존 별점별 전부")
     p.set_defaults(func=cmd_reviews)
+    p = sub.add_parser("cookie-check", help="아마존 로그인 쿠키 파일 확인 (값은 안 보여 줌)")
+    p.add_argument("target", nargs="?", help="리뷰 첫 쪽으로 로그인 상태를 확인할 아마존 상품 주소나 ASIN")
+    p.set_defaults(func=cmd_cookie_check)
     p = sub.add_parser("discover"); p.add_argument("target", nargs="?", help="리뷰 주소를 찾을 상품번호")
     p.add_argument("--search", metavar="KEYWORD", help="검색 목록을 불러오는 주소 찾기 (예: --search 선크림)")
     p.set_defaults(func=cmd_discover)
@@ -424,6 +470,8 @@ def main(argv: list[str] | None = None) -> int:
         args.site = detected
     import os
     os.environ.setdefault("BEAUTYSCOPE_DATA", str(Path(args.db).parent))
+    if args.amazon_cookies:
+        os.environ["BEAUTYSCOPE_AMAZON_COOKIES"] = os.path.expanduser(args.amazon_cookies)
     if args.show_browser:
         import os
         os.environ["BEAUTYSCOPE_SHOW_BROWSER"] = "1"
@@ -440,3 +488,9 @@ def main(argv: list[str] | None = None) -> int:
     except RateLimitedError as e:
         print(f"\n멈춤: {e}", file=sys.stderr)
         return 5
+    except SignInRequired as e:
+        print(f"\n멈춤(로그인 필요): {e}", file=sys.stderr)
+        return 6
+    except CookieFileError as e:
+        print(f"\n멈춤: {e}", file=sys.stderr)
+        return 7

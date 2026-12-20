@@ -16,6 +16,10 @@
 - 리뷰: 2026-12-13 맥에서 받은 페이지는 리뷰 칸이 'Sign in to see customer reviews' 였다(리뷰 글 0개).
   로그인 없이 보이는 것: 별점 분포(%), 'Customers say' 요약, 항목별(보습·효과·광채 …) 언급 수·긍부정 수·요약과
   리뷰 발췌문 몇 줄(리뷰 번호 포함) → product 가 extra 에 저장. 리뷰 글이 페이지에 있으면 reviews 가 읽는다.
+- 리뷰 전문(2026-12-20 추가): 로그인 쿠키 파일(cookies.txt)을 정해 주면 그 로그인 상태로 리뷰 목록
+  /product-reviews/<ASIN>/ 을 쪽마다 받는다. 정렬 × 별점 필터마다 최대 10쪽(100개)이라 나눠 받는다.
+  로그인 화면으로 넘겨지면 SignInRequired 로 멈추고 쿠키 파일을 새로 받으라고 알린다(로그인을 대신 하지 않음).
+  클라우드에서는 amazon.com 에 닿지 못해 이 부분은 만든 예시 화면으로만 시험했다. 실제 화면 구조는 맥에서 확인.
 - 'Robot Check' 화면이 나오면 풀지 않고 멈춘다(blocking.py).
 """
 from __future__ import annotations
@@ -23,13 +27,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from datetime import datetime
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlencode, urlparse
 
 from bs4 import BeautifulSoup
 
+from ..blocking import SignInRequired
+from ..cookies import domain_matches, load_cookie_file
 from ..models import Product, Review
 from .base import SiteAdapter
 from .common import dedupe, keep_newer, price_value, save_debug, split_inci, to_int
@@ -75,12 +82,75 @@ class Amazon(SiteAdapter):
     def product_url(self, asin: str) -> str:
         return f"{self.base_url}/dp/{asin}"
 
-    def _get(self, url: str):
+    # ── 로그인 쿠키 ──────────────────────────────────
+    # 리뷰 전문 목록(/product-reviews/)은 로그인한 사람에게만 보인다. 브라우저에서 수집용 계정으로 로그인한 뒤
+    # 확장 "Get cookies.txt LOCALLY" 로 내보낸 cookies.txt 를 읽어 그 로그인 상태로 요청한다.
+    # 파일 위치 (앞쪽 우선): --amazon-cookies 옵션(=환경변수 BEAUTYSCOPE_AMAZON_COOKIES),
+    #   beautyscope.json 의 amazon.cookies_file, 기본 위치 ~/.config/beautyscope/amazon-cookies.txt
+    # 쿠키 값은 로그에 쓰지 않는다. amazon.com 쿠키만 쓰고, amazon.com 주소에만 보낸다.
+    DEFAULT_COOKIE_FILE = "~/.config/beautyscope/amazon-cookies.txt"
+    COOKIE_ENV = "BEAUTYSCOPE_AMAZON_COOKIES"
+    LOGIN_COOKIES = ("at-main", "sess-at-main", "x-main", "session-token")
+
+    def cookie_file(self) -> str:
+        """쓸 쿠키 파일 경로 (없으면 빈 글자). 옵션·설정으로 정했는데 파일이 없으면 오류로 알린다."""
+        explicit = os.environ.get(self.COOKIE_ENV) or (self.config or {}).get("cookies_file") or ""
+        if explicit:
+            return os.path.expanduser(explicit)
+        default = os.path.expanduser(self.DEFAULT_COOKIE_FILE)
+        return default if os.path.isfile(default) else ""
+
+    def _load_cookies(self) -> dict:
+        if getattr(self, "_cookies", None) is not None:
+            return self._cookies
+        path = self.cookie_file()
+        self._cookies = {}
+        self.cookie_path = path
+        if path:
+            self._cookies = load_cookie_file(path, "amazon.com")
+            has_login = any(k in self._cookies for k in self.LOGIN_COOKIES)
+            log.info("아마존 쿠키 파일 %s: amazon.com 쿠키 %d개, 로그인 쿠키 %s.", path, len(self._cookies),
+                     "있음" if has_login else "없음")
+            if not has_login:
+                log.warning("이 파일에는 로그인 쿠키(at-main, session-token 등)가 없어요. 로그인한 창에서 내보낸 파일인지 확인해 주세요.")
+        return self._cookies
+
+    @property
+    def signed_in(self) -> bool:
+        return bool(self._load_cookies())
+
+    def _cookie_header(self) -> str:
+        jar = dict(self._load_cookies())
         # 2026-12-13 맥(한국)에서 가격이 77941 로 나옴 = 아마존이 접속 위치를 보고 원화로 보여 준 것.
         # i18n-prefs 는 화면 오른쪽 위 '통화 선택'이 쓰는 설정 쿠키라, USD 로 달라고 요청한다.
-        return self.http.get(url, referer=self.base_url + "/",
-                             headers={"Accept-Language": "en-US,en;q=0.9",
-                                      "Cookie": "i18n-prefs=USD; lc-main=en_US"})
+        jar.update({"i18n-prefs": "USD", "lc-main": "en_US"})
+        return "; ".join(f"{k}={v}" for k, v in jar.items())
+
+    def _absorb_session_cookies(self) -> None:
+        """사이트가 응답으로 새로 준 쿠키(로그인 토큰 갱신 등)를 이번 실행의 쿠키에 반영하고, 세션 쪽 사본은 비운다.
+        그래야 Cookie 머리말이 하나로 유지된다. 파일은 고치지 않는다."""
+        if not self._cookies:
+            return
+        jar_obj = getattr(getattr(self.http, "session", None), "cookies", None)
+        if jar_obj is None:
+            return
+        try:
+            jar = getattr(jar_obj, "jar", jar_obj)
+            for c in list(jar):
+                if domain_matches(getattr(c, "domain", ""), "amazon.com") and getattr(c, "value", None) is not None:
+                    self._cookies[c.name] = c.value
+            jar_obj.clear()
+        except Exception:  # noqa: BLE001 - 쿠키 라이브러리 판이 달라도 수집은 계속
+            log.debug("세션 쿠키 정리 건너뜀", exc_info=False)
+
+    def _get(self, url: str):
+        host = urlparse(url).hostname or ""
+        if not domain_matches(host, "amazon.com"):
+            raise ValueError(f"아마존 주소가 아니에요: {host}")
+        r = self.http.get(url, referer=self.base_url + "/",
+                          headers={"Accept-Language": "en-US,en;q=0.9", "Cookie": self._cookie_header()})
+        self._absorb_session_cookies()
+        return r
 
     # ── 검색 ─────────────────────────────────────────
     def search(self, keyword: str, limit: int = 20) -> list[Product]:
@@ -408,10 +478,153 @@ class Amazon(SiteAdapter):
                 out["ingredient_image_hints"] = dedupe(hints)
         return out
 
-    # ── 리뷰 (상품 페이지에 나온 것만) ────────────────────
+    # ── 리뷰 ────────────────────────────────────────
+    # 쿠키 파일이 있으면: 리뷰 전문 목록 /product-reviews/<ASIN>/ 을 쪽(10개)마다 받는다.
+    #   아마존은 필터 하나(정렬 × 별점)마다 10쪽(=100개)까지만 보여 준다고 알려져 있다(2024-11 이후, 맥에서 확인 전).
+    #   그래서 정렬(최신순 recent / 유용한순 helpful)과 별점(five_star … one_star)을 나눠 여러 번 받고 리뷰 번호로 겹침을 뺀다.
+    # 쿠키 파일이 없으면: 예전처럼 상품 페이지에 보이는 리뷰만(로그인 없이는 보통 0개).
+    supports_review_sort = True
+    REVIEW_PAGE_CAP = 10
+    STARS = ("five_star", "four_star", "three_star", "two_star", "one_star")
+
+    def review_plan(self, sort: str, max_reviews: int) -> list[tuple[str, int, list[tuple[str, str]]]]:
+        """[(묶음 이름, 묶음 몫, [(sortBy, filterByStar), …])]. 묶음 안 필터는 몫이 찰 때까지 차례로 받는다.
+
+        latest     최신순: 전체 → (더 필요하면) 별점별 최신순
+        useful     유용한순: 전체 → 별점별 유용한순
+        low_rating 낮은 평점: 1·2·3점 유용한순 → 1·2·3점 최신순
+        balanced   (기본) 유용한순 40% · 낮은 평점(1-3점) 40% · 최신순 20%  (올리브영 균형 수집과 같은 비율)
+        stars      별점마다 최신순·유용한순 전부 (가장 많이 받음, 최대 5×2×100)
+        """
+        n = max(0, int(max_reviews))
+        recent_all = [("recent", "all_stars")] + [("recent", st) for st in self.STARS]
+        helpful_all = [("helpful", "all_stars")] + [("helpful", st) for st in self.STARS]
+        low = [("helpful", st) for st in self.STARS[2:][::-1]] + [("recent", st) for st in self.STARS[2:][::-1]]
+        if sort == "latest":
+            return [("최신순", n, recent_all)]
+        if sort == "useful":
+            return [("유용한순", n, helpful_all)]
+        if sort == "low_rating":
+            return [("낮은 평점", n, low)]
+        if sort == "stars":
+            return [("별점별 전부", n, [(sb, st) for st in self.STARS for sb in ("recent", "helpful")])]
+        useful_n, low_n = round(n * 0.4), round(n * 0.4)
+        groups = [("유용한순", useful_n, helpful_all), ("낮은 평점", low_n, low), ("최신순", n - useful_n - low_n, recent_all)]
+        return [g for g in groups if g[1] > 0]
+
+    def review_page_url(self, asin: str, sort_by: str, star: str, page: int) -> str:
+        ref = "cm_cr_dp_d_show_all_btm" if page == 1 else f"cm_cr_arp_d_paging_btm_next_{page}"
+        q = {"ie": "UTF8", "reviewerType": "all_reviews", "sortBy": sort_by, "filterByStar": star, "pageNumber": page}
+        return f"{self.base_url}/product-reviews/{asin}/ref={ref}?{urlencode(q)}"
+
     def reviews(self, product_id: str, since: Optional[str] = None, max_reviews: int = 300,
-                known_ids: Optional[set] = None) -> list[Review]:
+                known_ids: Optional[set] = None, sort: str = "latest") -> list[Review]:
         asin = self.parse_id(product_id)
+        self.last_review_stop = ""
+        if not self.signed_in:
+            return self._page_reviews(asin, since, max_reviews, known_ids)
+        seen: set = set()
+        out: list[Review] = []
+        for label, quota, filters in self.review_plan(sort, max_reviews):
+            group: list[Review] = []
+            for sort_by, star in filters:
+                want = min(quota - len(group), max_reviews - len(out) - len(group))
+                if want <= 0:
+                    break
+                got = self._filter_reviews(asin, sort_by, star, want, seen, since, known_ids)
+                group.extend(got)
+                if self.last_review_stop == "known":     # 최신순이 이미 모은 리뷰에 닿음 → 이 묶음은 끝
+                    self.last_review_stop = ""
+                    if star == "all_stars":
+                        break
+                if star == "all_stars" and self._filter_done and (self._filter_total or 0) <= self.REVIEW_PAGE_CAP * 10:
+                    break       # 전체 필터에서 끝 쪽까지 다 받음(100개 이하) → 별점별로 나눠 받아도 같은 리뷰뿐
+            log.info("아마존 리뷰 %s: %d개", label, len(group))
+            out.extend(group)
+            if len(out) >= max_reviews:
+                break
+        out.sort(key=lambda r: r.date or "", reverse=True)
+        log.info("아마존 리뷰 글 %d개 (로그인 쿠키 사용).", len(out))
+        if not out and not self.last_review_stop:
+            self.last_review_stop = "새 리뷰 없음"
+        return out[:max_reviews]
+
+    def _filter_reviews(self, asin: str, sort_by: str, star: str, want: int, seen: set,
+                        since: Optional[str], known_ids: Optional[set]) -> list[Review]:
+        """필터 하나(정렬 × 별점)를 쪽마다 받는다. 최신순이면 since 이전·이미 모은 리뷰에서 멈춘다."""
+        chronological = sort_by == "recent"
+        got: list[Review] = []
+        total = None
+        prev_ids: list = []
+        self._filter_total, self._filter_done = None, False      # 이 필터의 리뷰 수, 끝 쪽까지 다 봤는지
+        for page in range(1, self.REVIEW_PAGE_CAP + 1):
+            r = self._get(self.review_page_url(asin, sort_by, star, page))
+            self.check_sign_in(r.url, r.text)
+            batch = self.parse_reviews(asin, r.text)
+            if page == 1:
+                total = self._filter_total = review_total(r.text)
+                log.info("아마존 리뷰 %s/%s: 해당 리뷰 %s개", sort_by, star, total if total is not None else "?")
+            if not batch:
+                self._filter_done = True
+                if page == 1 and (total or 0) > 0:
+                    save_debug(self.site, f"reviews_{sort_by}_{star}", r.text)
+                    log.warning("리뷰 목록 쪽에서 리뷰를 못 읽었어요(구조가 바뀌었을 수 있음). 받은 화면을 data/debug 에 저장했어요.")
+                break
+            ids = [rv.review_id for rv in batch]
+            if ids == prev_ids:
+                log.warning("아마존이 %d쪽에 앞 쪽과 같은 리뷰를 줬어요. 쪽 넘기기가 막힌 것 같아 이 필터는 여기서 멈춰요.", page)
+                save_debug(self.site, f"reviews_repeat_{sort_by}_{star}_p{page}", r.text)
+                break
+            prev_ids = ids
+            fresh = [rv for rv in batch if rv.review_id not in seen]     # 다른 필터에서 이미 받은 것은 건너뜀
+            stop = False
+            for rv in fresh:
+                seen.add(rv.review_id)
+                if known_ids and rv.review_id in known_ids:
+                    if chronological:
+                        stop = True
+                        self.last_review_stop = "known"
+                        break
+                    continue
+                if since and rv.date and rv.date < since:
+                    if chronological:
+                        stop = True
+                        break
+                    continue
+                rv.raw = _with_filter(rv.raw, f"{sort_by}/{star}")
+                got.append(rv)
+                if len(got) >= want:
+                    return got
+            if stop:
+                break
+            if not has_next_page(r.text, page, total, len(batch)):
+                self._filter_done = True
+                break
+        return got
+
+    SIGN_IN_PATHS = ("/ap/signin", "/ap/cvf", "/ap/mfa", "/ap/challenge", "/ap/accountfixup")
+
+    def check_sign_in(self, url: str, html: str) -> None:
+        """로그인 화면(또는 추가 확인 화면)으로 넘겨졌으면 멈춘다. 쿠키가 만료됐거나 아마존이 새 위치 접속을 다시 확인하려는 것."""
+        path = urlparse(url or "").path
+        low = (html or "")[:60000].lower()
+        title = re.search(r"<title[^>]*>(.*?)</title>", low, re.S)
+        title = title.group(1).strip() if title else ""
+        hit = (any(path.startswith(p) for p in self.SIGN_IN_PATHS) or title.startswith("amazon sign")
+               or 'name="signin"' in low or 'id="ap_email"' in low or 'id="auth-mfa-otpcode"' in low)
+        if not hit:
+            return
+        what = "추가 확인(인증 코드 등)" if any(x in path for x in ("/ap/cvf", "/ap/mfa", "/ap/challenge")) \
+            or "auth-mfa-otpcode" in low else "다시 로그인"
+        raise SignInRequired(
+            f"아마존이 리뷰 목록 대신 {what} 화면을 보냈어요. 쿠키 파일({getattr(self, 'cookie_path', '') or '설정 안 됨'})의 "
+            "로그인이 만료됐거나, 다른 곳(서버)에서 쓰여서 아마존이 다시 확인하려는 거예요. "
+            "브라우저에서 수집용 계정으로 다시 로그인한 뒤 cookies.txt 를 새로 내보내 같은 자리에 덮어쓰고 다시 실행해 주세요. "
+            "수집기는 로그인 화면을 대신 채우지 않아요.")
+
+    def _page_reviews(self, asin: str, since: Optional[str], max_reviews: int,
+                      known_ids: Optional[set]) -> list[Review]:
+        """쿠키 없이: 상품 페이지에 나온 리뷰만."""
         page = getattr(self, "_page", None)
         html = page[1] if page and page[0] == asin else self._get(self.product_url(asin)).text
         batch = self.parse_reviews(asin, html)
@@ -422,9 +635,9 @@ class Amazon(SiteAdapter):
                      low.count('data-hook="review"'), "있음" if "cm-cr-dp-review-list" in low else "없음", len(html), path)
             if "sign in to see customer reviews" in low:
                 # 2026-12-13 맥: 상품 페이지 리뷰 칸이 'Sign in to see customer reviews' 로 막혀 있었다.
-                # 로그인은 하지 않는다. 대신 product 가 별점 분포·요약·항목별 발췌문을 extra 에 저장한다.
-                log.info("아마존이 리뷰 글을 로그인한 사람에게만 보여 줘요. 별점 분포·요약·항목별 발췌문은 product 결과의 "
-                         "extra(star_histogram, customers_say, review_aspects)에 있어요.")
+                log.info("아마존이 리뷰 글을 로그인한 사람에게만 보여 줘요. 로그인 쿠키 파일(cookies.txt)을 정해 주면 "
+                         "리뷰 목록을 받아요(README '아마존 리뷰: 로그인 쿠키'). 지금은 별점 분포·요약·항목별 발췌문만 product 결과에 있어요.")
+                self.last_review_stop = "로그인 쿠키 파일이 없어 리뷰 목록을 못 받음"
         log.info("아마존 리뷰 글 %d개.", len(batch))
         batch.sort(key=lambda r: r.date or "", reverse=True)
         keep, _ = keep_newer(batch, since, None)
@@ -464,6 +677,37 @@ class Amazon(SiteAdapter):
                                 "images": [u for u in imgs if u]}, ensure_ascii=False),
             ))
         return out
+
+
+def review_total(html: str) -> Optional[int]:
+    """리뷰 목록 쪽 위의 '1,234 total ratings, 312 with reviews' 에서 지금 필터에 맞는 리뷰 수(312)."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    el = soup.select_one('[data-hook="cr-filter-info-review-rating-count"], [data-hook="cr-filter-info-review-count"]')
+    txt = _clean(el.get_text(" ")) if el else ""
+    m = re.search(r"([\d,]+)\s+with reviews?", txt) or re.search(r"([\d,]+)\s+(?:global |customer |matching )*reviews?", txt)
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def has_next_page(html: str, page: int, total: Optional[int], batch_len: int) -> bool:
+    """다음 쪽이 있는지: '다음' 단추가 살아 있거나, 전체 수가 아직 남았거나, 이번 쪽이 꽉 찼을 때."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    last = soup.select_one("ul.a-pagination li.a-last")
+    if last is not None:
+        return "a-disabled" not in (last.get("class") or [])
+    if soup.select_one('[data-hook="show-more-button"]'):
+        return True
+    if total is not None:
+        return page * 10 < total
+    return batch_len >= 10
+
+
+def _with_filter(raw: str, label: str) -> str:
+    try:
+        d = json.loads(raw) if raw else {}
+    except ValueError:
+        d = {}
+    d["filter"] = label
+    return json.dumps(d, ensure_ascii=False)
 
 
 def looks_like_inci(text: str) -> bool:

@@ -136,7 +136,7 @@ python -m beautyscope --no-browser export "$URL"
 |---|---|---|---|---|
 | 세포라 | 상품 사진 전부(가장 큰 크기) | 없음(글로 된 설명) | Ingredients 칸 (핵심 성분 설명은 따로) | Bazaarvoice, 최신순 전체 |
 | 얼타 | 상품 사진 전부 | 없음(글로 된 설명) | Ingredients 칸 | PowerReviews, 최신순 전체 |
-| 아마존 | 상품 사진 전부(hiRes) | A+ 이미지('From the brand', 'Product description'), 이어 붙임 | Important information 의 Ingredients (이 상품은 페이지에 전성분이 없고 A+ 이미지 안에만 있을 수 있음) | 리뷰 글 목록은 로그인해야 보여서 안 감. 대신 별점 분포, 'Customers say' 요약, 항목별 언급 수(긍정/부정)와 발췌문을 `extra` 에 저장 |
+| 아마존 | 상품 사진 전부(hiRes) | A+ 이미지('From the brand', 'Product description'), 이어 붙임 | Important information 의 Ingredients (이 상품은 페이지에 전성분이 없고 A+ 이미지 안에만 있을 수 있음) | 로그인 쿠키 파일이 있으면 리뷰 목록 전문을 쪽마다(아래 '아마존 리뷰: 로그인 쿠키'). 없으면 별점 분포, 'Customers say' 요약, 항목별 언급 수(긍정/부정)와 발췌문만 `extra` 에 저장 |
 
 - 상품 사진은 `images/<사이트>/<상품번호>/gallery/` 에 한 장씩, 상세 설명 이미지는 올리브영처럼 `pieces/` 에 받고 이어 붙여요.
 - 전성분 칸에 핵심 성분 설명 줄(예: "-PDRN: …")이 섞여 있으면 전성분은 `ingredients`, 설명 줄은 `extra.ingredient_highlights` 로 나눠요.
@@ -146,6 +146,89 @@ python -m beautyscope --no-browser export "$URL"
 - 세포라 사진은 예전 수집기가 캐러셀(사진을 누르면 열리는 확대 보기)에서 모으던 것과 같은 묶음(main, av-01, av-02 …)이에요. 상품 JSON 목록과 페이지 글자 안의 사진을 합쳐서 모으고, 크기 지정 없이 원본 크기(-zoom)로 받아요. 캐러셀 속 영상은 주소만 `extra.videos` 에 저장해요(파일은 안 받음). 세포라 영상은 Brightcove 에 올라가 있어서, 같은 영상이 여러 주소로 나와도 영상 번호로 묶어 한 번만, 모두 Brightcove 플레이어 주소(`players.brightcove.net/.../index.html?videoId=번호`)로 저장하고, 번호는 `extra.video_ids` 에 따로 적어요.
 - 이름을 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 그 파일로 읽는 규칙을 고칩니다.
 - 아마존 'Robot Check' 화면도 다른 확인 화면처럼 풀지 않고 멈춰요.
+
+## 아마존 리뷰: 로그인 쿠키 (2026-12-20 추가)
+
+아마존은 리뷰 목록(`/product-reviews/<ASIN>/`)을 로그인한 사람에게만 보여 줘요. 그래서 수집용 계정으로 브라우저에서 로그인한 뒤, 그 로그인 상태(쿠키)를 파일로 내보내 수집기에 넘겨요. 수집기는 로그인 화면을 대신 채우지 않아요.
+
+### 1. 쿠키 파일 받기 (맥, 크롬)
+
+1. 수집용 계정으로 쓸 크롬 창을 열어요. 시크릿 창이면 창을 닫는 순간 쿠키가 사라지니 **열어 둔 채로** 내보내요.
+2. 확장 **Get cookies.txt LOCALLY** 를 설치하고, 시크릿 창에서 쓰려면 `chrome://extensions` → 그 확장의 **세부정보** → **시크릿 모드에서 허용** 을 켜요.
+3. amazon.com 에 로그인한 탭에서 확장 아이콘 → **Export** (형식은 Netscape). `~/Downloads/cookies.txt` 로 받아져요. JSON 형식으로 받아도 읽어요.
+4. 내보낸 뒤 **Sign out 을 누르지 말고** 창만 닫아요. 로그아웃하면 그 쿠키도 바로 쓸 수 없게 돼요.
+
+이 파일은 계정 열쇠예요. 채팅·메일·저장소에 올리지 말고, 열어서 내용을 화면에 띄우지도 마세요. 저장소에는 `.gitignore` 로 `cookies*.txt`, `*cookies*.json` 이 빠져 있어요.
+
+### 2. 서버(apsim-01)로 옮기기
+
+기본 자리는 `~/.config/beautyscope/amazon-cookies.txt` 예요. 이 자리에 두면 명령줄과 웹 화면(같은 사용자로 도는 `beautyscope-web` 서비스) 모두 따로 설정 없이 읽어요.
+
+맥에서 `ssh apsim-01` 이 바로 되면(회사 맥 `~/.ssh/config` 에 경유 설정이 있는 경우):
+
+```bash
+ssh apsim-01 'mkdir -p ~/.config/beautyscope && chmod 700 ~/.config/beautyscope'
+scp ~/Downloads/cookies.txt apsim-01:.config/beautyscope/amazon-cookies.txt
+ssh apsim-01 'chmod 600 ~/.config/beautyscope/amazon-cookies.txt && ls -l ~/.config/beautyscope/'
+```
+
+바로 안 되면 경유 서버를 지정해요(이름은 `~/.ssh/config` 에 맞게):
+
+```bash
+scp -o ProxyJump=ap494181 ~/Downloads/cookies.txt apsim-01:.config/beautyscope/amazon-cookies.txt
+# 경유가 두 단계면: -o ProxyJump=맥미니,ap494181
+```
+
+맥미니를 거쳐야만 들어갈 수 있으면 맥미니로 먼저 복사한 뒤(`scp ~/Downloads/cookies.txt 맥미니:/tmp/amz-cookies.txt`), 맥미니에서 같은 방법으로 apsim-01 에 보내고 맥미니의 `/tmp/amz-cookies.txt` 는 지워요.
+
+다 옮기고 서버에서 확인이 되면 맥 `~/Downloads/cookies.txt` 는 지워도 돼요(다시 받으면 되니까요).
+
+### 3. 수집기에 알려 주기
+
+쓰는 순서(앞쪽이 우선):
+
+1. 명령줄 옵션 `--amazon-cookies 경로` (환경변수 `BEAUTYSCOPE_AMAZON_COOKIES` 와 같음)
+2. `beautyscope.json` 의 `"amazon": {"cookies_file": "경로"}`
+3. 기본 자리 `~/.config/beautyscope/amazon-cookies.txt` (있으면 자동)
+
+파일에서 `amazon.com` 쿠키만 골라 쓰고, 아마존 주소에만 보내요(상품 이미지 서버 m.media-amazon.com 에도 안 보냄). 다른 사용자가 읽을 수 있게 열려 있으면 `chmod 600` 하라는 경고를 띄워요. 쿠키 값은 로그·화면 어디에도 쓰지 않아요. 아마존이 실행 중에 새로 준 쿠키(로그인 토큰 갱신)는 그 실행 동안만 쓰고 파일은 고치지 않아요.
+
+### 4. 확인과 수집
+
+```bash
+# 파일 확인 + 리뷰 목록 첫 쪽 1번만 받아 로그인 상태인지 (값은 안 보여 줌)
+python -m beautyscope --no-browser cookie-check "https://www.amazon.com/dp/B0GMRSG6YF"
+
+# 리뷰 수집
+python -m beautyscope --no-browser reviews "https://www.amazon.com/dp/B0GMRSG6YF" --sort stars --max 1000
+python -m beautyscope stats "https://www.amazon.com/dp/B0GMRSG6YF"
+```
+
+`cookie-check` 결과의 `ok: true` 와 `signed_in: true`, `reviews_on_first_page` 가 1 이상이면 준비 끝이에요.
+
+아마존은 필터 하나(정렬 × 별점)마다 10쪽, 리뷰 100개까지만 보여 준다고 알려져 있어요. 그래서 `--sort` 로 고른 방식에 따라 필터를 나눠 받고 리뷰 번호로 겹침을 빼요.
+
+| `--sort` | 받는 순서 |
+|---|---|
+| `balanced` (기본) | 유용한순 40% · 낮은 평점(1-3점) 40% · 최신순 20% |
+| `useful` | 유용한순 전체 → 별점별 유용한순 |
+| `low_rating` | 1·2·3점 유용한순 → 1·2·3점 최신순 |
+| `latest` | 최신순 전체 → 별점별 최신순. 이미 모은 리뷰에 닿으면 멈춰서 이어 받기에 좋아요 |
+| `stars` | 별점마다 최신순·유용한순 전부 (가장 많이, 최대 5×2×100개) |
+
+리뷰 한 쪽이 요청 1번이라 1000개면 요청이 100번 넘게 들어요. 하루 요청 한도(`fetch.daily_cap`, 기본 200)와 요청 간격(기본 4-6초)은 그대로 적용돼요. 각 리뷰의 `raw.filter` 에 어느 필터에서 받았는지 적어요. 웹 화면의 '리뷰 방식'에도 '별점별 전부 (아마존)'가 있어요.
+
+### 5. "로그인 필요"로 멈췄을 때
+
+`멈춤(로그인 필요): 아마존이 리뷰 목록 대신 다시 로그인 화면을 보냈어요…` 가 나오면(명령 종료 코드 6, 웹 화면은 '로그인 쿠키가 만료돼 멈춤') 쿠키가 더는 로그인으로 통하지 않는다는 뜻이에요. 이유는 보통 셋이에요.
+
+- 시간이 지나 만료됨, 또는 브라우저에서 Sign out 을 누름
+- 서버는 맥과 IP·위치가 달라서, 아마존이 같은 계정을 다른 곳에서 쓰는 걸 보고 다시 확인하려 함 (처음 서버에서 쓸 때 생길 수 있어요). '추가 확인(인증 코드 등)' 이라고 나오면 이 경우예요.
+- 쿠키 파일이 로그인 안 된 창에서 내보내짐 (`cookie-check` 의 `login_cookies` 가 비어 있음)
+
+고치는 법: 브라우저에서 수집용 계정으로 다시 로그인(아마존이 인증 코드를 물으면 사람이 브라우저에서 처리) → 1번처럼 다시 내보내기 → 2번처럼 같은 자리에 덮어쓰기 → `cookie-check` 로 확인. 수집기는 멈춘 자리에서 다시 돌리면 이미 모은 리뷰는 건너뛰어요. 같은 일이 서버에서만 되풀이되면 수집을 맥에서 돌리는 쪽이 나아요.
+
+차단(Robot Check)과 달리 로그인 필요는 쉬는 시간(쿨다운)을 걸지 않아요.
 
 ## 3단계: 분석용으로 꺼내기
 
