@@ -354,6 +354,40 @@ class WebPages(unittest.TestCase):
         html = self.c.get("/products/oliveyoung/A0001", headers={"X-SM-Team": quote("스킨케어5 Lab")}).text
         self.assertIn("스킨케어5 Lab 스터디 양식으로 저장", html)
 
+    def test_admin_can_pick_committee_form(self):
+        from urllib.parse import quote
+        from tests.test_slides import IMAGE_MD, make_lab5_template, make_template
+        comm_tpl = self.tmp / "committee.pptx"
+        lab5_tpl = self.tmp / "lab5_study.pptx"
+        make_template(comm_tpl)
+        make_lab5_template(lab5_tpl)
+        self.cfg.write_text(json.dumps({"slides": {"template": str(comm_tpl), "lab5": {"template": str(lab5_tpl)}}}),
+                            encoding="utf-8")
+        JobQueue(self.db).add_analysis("oliveyoung", "A0001", "image", "m", "p", IMAGE_MD, {})
+        lab5 = {"X-SM-Name": quote("김영희"), "X-SM-Team": quote("스킨케어5 Lab")}
+        url = "/report/oliveyoung/A0001/pptx"
+
+        # 관리자: 기본은 소속 양식, ?form=committee 면 커미티 양식
+        r = self.c.get(url, headers={**lab5, "X-SM-Admin": "1"})
+        self.assertIn('filename="lab5_oliveyoung_A0001_', r.headers["content-disposition"])
+        r = self.c.get(url + "?form=committee", headers={**lab5, "X-SM-Admin": "1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('filename="committee_oliveyoung_A0001_', r.headers["content-disposition"])
+
+        # 관리자가 아니면 form 을 무시하고 소속대로
+        r = self.c.get(url + "?form=committee", headers=lab5)
+        self.assertIn('filename="lab5_oliveyoung_A0001_', r.headers["content-disposition"])
+
+        # 버튼: 5랩 관리자에게만 커미티 버튼이 더 보인다
+        for path in ("/products/oliveyoung/A0001", "/analysis?sel=oliveyoung:A0001", "/report/oliveyoung/A0001"):
+            admin_html = self.c.get(path, headers={**lab5, "X-SM-Admin": "1"}).text
+            self.assertIn("pptx?form=committee", admin_html, path)
+            self.assertIn("커미티 양식 PPTX", admin_html, path)
+            member_html = self.c.get(path, headers=lab5).text
+            self.assertNotIn("커미티 양식 PPTX", member_html, path)
+            other_admin = self.c.get(path, headers={"X-SM-Team": quote("스킨케어2 Lab"), "X-SM-Admin": "1"}).text
+            self.assertNotIn("커미티 양식 PPTX", other_admin, path)
+
     def test_unchanged_default_prompt_is_not_frozen(self):
         # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 작업에 싣지 않는다
         crlf = ai.DEFAULT_REVIEW_PROMPT.replace("\n", "\r\n")

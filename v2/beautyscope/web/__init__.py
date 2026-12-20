@@ -472,7 +472,8 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
 
     @app.get("/report/{site}/{pid}/pptx")
     def report_pptx(request: Request, site: str, pid: str):
-        """신제품 커미티 양식(스킨케어5 Lab 사용자는 5랩 스터디 양식)에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다."""
+        """신제품 커미티 양식(스킨케어5 Lab 사용자는 5랩 스터디 양식)에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다.
+        관리자는 form 쿼리로 양식을 직접 고를 수 있다."""
         _check_site(site); _check_pid(pid)
         p = store().get_product(site, pid)
         if not p:
@@ -483,6 +484,10 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         lab5_conf = conf.get("lab5") or {}
         user_name, user_team = who_profile(request)
         use_lab5 = slides.is_lab5_team(user_team, lab5_conf.get("teams"))
+        # 관리자는 ?form=committee|lab5 로 소속과 다른 양식도 받는다(2026-12-20 사용자 요청). 그 밖의 사람은 소속대로만.
+        form = (request.query_params.get("form") or "").strip().lower()
+        if is_admin(request) and form in ("committee", "lab5"):
+            use_lab5 = form == "lab5"
         try:
             if use_lab5:
                 data = slides.build_lab5_pptx(
