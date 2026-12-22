@@ -328,6 +328,11 @@ form.inline { display: inline-flex; }
   text-decoration: none; color: var(--text);
   transition: background-color var(--motion-fast), box-shadow var(--motion-fast);
 }
+.pick-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; align-items: center; }
+.pick-row > input, .pick-all > input { margin: 0 0 0 2px; }
+.pick-all { display: inline-flex; align-items: center; gap: 8px; }
+.bulk-bar { display: grid; gap: 8px; padding-top: 10px; margin-top: 6px; border-top: 1px solid var(--line-subtle); flex-shrink: 0; }
+.bulk-head { display: flex; align-items: center; justify-content: space-between; }
 .pitem:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .pitem.on {
   background: color-mix(in srgb, var(--accent) 14%, transparent);

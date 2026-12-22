@@ -11,14 +11,23 @@
         <input class="grow" type="search" name="q" value="{{ q }}" placeholder="상품 찾기">
         <button class="btn" type="submit">찾기</button>
       </div>
+      <div class="filter-row">
+        <select class="grow" name="fsite" aria-label="사이트" onchange="this.form.submit()">
+          <option value="">모든 사이트</option>
+          {% for s in sites %}<option value="{{ s }}" {{ 'selected' if fsite == s }}>{{ site_names.get(s, s) }}</option>{% endfor %}
+        </select>
+      </div>
     </form>
     <div class="list-meta">
-      <span class="faint small mono">{{ items|length }}개</span>
-      {% if q %}<a href="{{ u('/analysis') }}">필터 초기화</a>{% endif %}
+      <label class="pick-all"><input type="checkbox" data-pick-all aria-label="분석한 상품 모두 고르기"><span class="faint small mono">{{ items|length }}개</span></label>
+      {% if q or fsite %}<a href="{{ u('/analysis') }}">필터 초기화</a>{% endif %}
     </div>
     <div class="plist">
       {% for it in items %}
-      <a class="pitem {{ 'on' if sel and sel.site == it.site and sel.pid == it.product_id }}" href="{{ u('/analysis') }}?sel={{ it.site }}:{{ it.product_id|urlencode }}&q={{ q|urlencode }}">
+      {% set analysed = it.analysed.image or it.analysed.review %}
+      <div class="pick-row">
+      <input type="checkbox" form="bulk-form" name="pick" value="{{ it.site }}:{{ it.product_id }}" aria-label="{{ it.name or it.product_id }} 고르기"{% if not analysed %} disabled title="아직 분석하지 않은 상품이에요"{% endif %}>
+      <a class="pitem {{ 'on' if sel and sel.site == it.site and sel.pid == it.product_id }}" href="{{ u('/analysis') }}?sel={{ it.site }}:{{ it.product_id|urlencode }}&q={{ q|urlencode }}&fsite={{ fsite }}">
         {% if it.image_url %}<img class="thumb" src="{{ it.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb"></span>{% endif %}
         <span class="pitem-body">
           <span class="t">{{ it.name or it.product_id }}</span>
@@ -29,10 +38,19 @@
           </span>
         </span>
       </a>
+      </div>
       {% else %}
       <div class="empty">저장된 상품이 없어요.</div>
       {% endfor %}
     </div>
+    <form class="bulk-bar" id="bulk-form" method="post" action="{{ u('/analysis/export') }}">
+      <div class="bulk-head"><span class="small"><b class="num" data-pick-count>0</b>개 선택</span><button class="btn btn-sm" type="button" data-pick-clear>선택 해제</button></div>
+      <div class="row">
+        <button class="btn btn-primary btn-sm" type="submit" name="what" value="pptx" title="고른 상품을 PPTX 한 파일에 이어 담아요. 이미지 분석이 있어야 해요.">PPTX 한 파일로</button>
+        <button class="btn btn-sm" type="submit" name="what" value="zip" title="상품별 분석 보고서(.md)를 zip 하나로 묶어요.">보고서 zip</button>
+        {% if is_admin and is_lab5 %}<button class="btn btn-sm" type="submit" name="form" value="committee" title="신제품커미티 양식으로 저장 (관리자에게만 보임)">커미티 양식 PPTX</button>{% endif %}
+      </div>
+    </form>
   </section>
 
   <div class="col-stack">

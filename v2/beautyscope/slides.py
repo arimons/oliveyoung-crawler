@@ -498,12 +498,12 @@ def _fill_lab5(slide, data: dict, shapes: dict) -> None:
     slide.notes_slide.notes_text_frame.text = data["notes"]
 
 
-def _load_template(template: str | Path, image_md: str, slide_no: int, conf_key: str):
+def _load_template(template: str | Path, has_image_md: bool, slide_no: int, conf_key: str):
     from pptx import Presentation
     path = Path(template)
     if not path.exists():
         raise SlideError(f"PPT 양식 파일이 서버에 없어요 ({path}). 양식을 그 자리에 두거나 beautyscope.json 의 {conf_key} 을 고쳐 주세요.")
-    if not image_md:
+    if not has_image_md:
         raise SlideError("이미지 AI 분석을 먼저 해 주세요. 초안의 칸은 그 결과로 채워요.")
     prs = Presentation(str(path))
     n = len(prs.slides)
@@ -512,18 +512,18 @@ def _load_template(template: str | Path, image_md: str, slide_no: int, conf_key:
     return prs, n
 
 
-def build_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
-               slide_no: int = DEFAULT_SLIDE, shapes: dict | None = None,
-               photo: bytes | None = None, split: float = SPLIT) -> bytes:
-    """photo: 대표 이미지(바이트). 없으면 사진 칸을 비워 둔다. split: 아래 좌측 칸 너비 비율."""
-    prs, n = _load_template(template, image_md, slide_no, "slides.template")
-    shapes = {**SHAPES, **(shapes or {})}
+def _build_deck(template: str | Path, items: list[dict], slide_no: int, conf_key: str, fill) -> bytes:
+    """상품 여러 개를 양식 하나에 이어 담는다. items: [{"product", "image_md", "review_md", "photo"}] 순서대로.
+    fill(slide, data) 이 양식별로 칸을 채운다. 이미지 분석이 없는 상품이 하나라도 있으면 만들지 않는다."""
+    if not items:
+        raise SlideError("담을 상품이 없어요.")
+    prs, n = _load_template(template, all(it["image_md"] for it in items), slide_no, conf_key)
     base = prs.slides[slide_no - 1]
-    pages = build_slides(product, image_md, review_md)
-    copies = [base] + [_clone_slide(prs, base) for _ in pages[1:]]
-    split = min(0.8, max(0.2, float(split)))
+    pages = [{**page, "photo": it.get("photo")} for it in items
+             for page in build_slides(it["product"], it["image_md"], it["review_md"])]
+    copies = [base] + [_clone_slide(prs, base) for _ in pages[1:]]      # 칸을 채우기 전에 모두 복제해 둔다
     for slide, data in zip(copies, pages):
-        _fill(slide, {**data, "photo": photo, "split": split}, shapes)
+        fill(slide, data)
     for i in reversed(range(n)):          # 기준 슬라이드 말고 양식의 나머지 슬라이드는 지운다
         if i != slide_no - 1:
             _drop_slide(prs, i)
@@ -532,21 +532,36 @@ def build_pptx(template: str | Path, product: dict, image_md: str, review_md: st
     return buf.getvalue()
 
 
+def build_deck(template: str | Path, items: list[dict], slide_no: int = DEFAULT_SLIDE,
+               shapes: dict | None = None, split: float = SPLIT) -> bytes:
+    """신제품 커미티 양식 PPTX 초안. split: 아래 좌측 칸 너비 비율. 사진이 없는 상품은 사진 칸을 비워 둔다."""
+    shapes = {**SHAPES, **(shapes or {})}
+    split = min(0.8, max(0.2, float(split)))
+    return _build_deck(template, items, slide_no, "slides.template",
+                       lambda slide, data: _fill(slide, {**data, "split": split}, shapes))
+
+
+def build_lab5_deck(template: str | Path, items: list[dict], slide_no: int = LAB5_DEFAULT_SLIDE,
+                    shapes: dict | None = None, author_name: str = "", team_label: str = LAB5_TEAM_LABEL) -> bytes:
+    """스킨케어5 Lab 스터디 양식 PPTX 초안."""
+    shapes = {**LAB5_SHAPES, **(shapes or {})}
+    return _build_deck(template, items, slide_no, "slides.lab5.template",
+                       lambda slide, data: _fill_lab5(
+                           slide, {**data, "author_name": author_name, "team_label": team_label}, shapes))
+
+
+def build_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
+               slide_no: int = DEFAULT_SLIDE, shapes: dict | None = None,
+               photo: bytes | None = None, split: float = SPLIT) -> bytes:
+    """상품 하나짜리 커미티 양식 초안."""
+    item = {"product": product, "image_md": image_md, "review_md": review_md, "photo": photo}
+    return build_deck(template, [item], slide_no, shapes, split)
+
+
 def build_lab5_pptx(template: str | Path, product: dict, image_md: str, review_md: str,
                     slide_no: int = LAB5_DEFAULT_SLIDE, shapes: dict | None = None,
                     photo: bytes | None = None, author_name: str = "",
                     team_label: str = LAB5_TEAM_LABEL) -> bytes:
-    """스킨케어5 Lab 스터디 양식 PPTX 초안."""
-    prs, n = _load_template(template, image_md, slide_no, "slides.lab5.template")
-    shapes = {**LAB5_SHAPES, **(shapes or {})}
-    base = prs.slides[slide_no - 1]
-    pages = build_slides(product, image_md, review_md)
-    copies = [base] + [_clone_slide(prs, base) for _ in pages[1:]]
-    for slide, data in zip(copies, pages):
-        _fill_lab5(slide, {**data, "photo": photo, "author_name": author_name, "team_label": team_label}, shapes)
-    for i in reversed(range(n)):
-        if i != slide_no - 1:
-            _drop_slide(prs, i)
-    buf = io.BytesIO()
-    prs.save(buf)
-    return buf.getvalue()
+    """상품 하나짜리 5랩 스터디 양식 초안."""
+    item = {"product": product, "image_md": image_md, "review_md": review_md, "photo": photo}
+    return build_lab5_deck(template, [item], slide_no, shapes, author_name, team_label)

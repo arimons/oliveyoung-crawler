@@ -162,3 +162,45 @@ document.querySelectorAll("[data-tabs]").forEach(function (nav) {
     };
   });
 })();
+
+// AI 분석 목록: 여러 상품을 골라 한 번에 내려받기. 상품을 열어 보거나 다른 말로 찾아도 고른 것이 남도록 이 탭에 기억한다.
+(function () {
+  var form = document.getElementById("bulk-form");
+  if (!form) return;
+  var KEY = "collector.analysis.picks";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("input[name=pick][form=bulk-form]"));
+  var usable = boxes.filter(function (b) { return !b.disabled; });
+  var all = document.querySelector("[data-pick-all]");
+  var picks = [];
+  try { picks = JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch (e) {}
+
+  function show() {
+    usable.forEach(function (b) { b.checked = picks.indexOf(b.value) !== -1; });
+    var on = usable.filter(function (b) { return b.checked; }).length;
+    all.disabled = usable.length === 0;
+    all.checked = on > 0 && on === usable.length;
+    all.indeterminate = on > 0 && on < usable.length;
+    form.querySelector("[data-pick-count]").textContent = picks.length;
+    form.querySelectorAll("button").forEach(function (b) { b.disabled = picks.length === 0; });
+    // 지금 목록에 안 보이는 선택은 숨은 칸으로 함께 보낸다
+    form.querySelectorAll("input[type=hidden][name=pick]").forEach(function (h) { h.remove(); });
+    var shown = usable.map(function (b) { return b.value; });
+    picks.forEach(function (v) {
+      if (shown.indexOf(v) !== -1) return;
+      var h = document.createElement("input");
+      h.type = "hidden"; h.name = "pick"; h.value = v;
+      form.appendChild(h);
+    });
+  }
+  function set(values, on) {
+    picks = picks.filter(function (v) { return values.indexOf(v) === -1; });
+    if (on) picks = picks.concat(values);
+    try { sessionStorage.setItem(KEY, JSON.stringify(picks)); } catch (e) {}
+    show();
+  }
+  boxes.forEach(function (b) { b.addEventListener("change", function () { set([b.value], b.checked); }); });
+  all.addEventListener("change", function () { set(usable.map(function (b) { return b.value; }), all.checked); });
+  form.querySelector("[data-pick-clear]").addEventListener("click", function () { set(picks.slice(), false); });
+  window.addEventListener("pageshow", show);      // 뒤로 가기로 돌아왔을 때도 맞춘다
+  show();
+})();

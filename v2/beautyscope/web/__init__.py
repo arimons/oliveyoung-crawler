@@ -35,9 +35,11 @@ HERE = Path(__file__).parent
 SITE_NAMES = report.SITE_NAMES
 log = logging.getLogger("beautyscope.web")
 _PREFIX_OK = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
+PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 _SITE_OK = re.compile(r"^[a-z]+$")
 
 
+MAX_BULK = 100          # 한 번에 묶어 내려받는 상품 수
 REVIEW_SORTS = ("balanced", "useful", "low_rating", "latest")
 
 
@@ -366,8 +368,9 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         return {"image": ai.DEFAULT_IMAGE_PROMPT, "review": ai.DEFAULT_REVIEW_PROMPT}
 
     @app.get("/analysis", response_class=HTMLResponse)
-    def analysis_page(request: Request, sel: str = "", q: str = "", asked: str = ""):
-        items = store().list_products(q=q.strip())
+    def analysis_page(request: Request, sel: str = "", q: str = "", fsite: str = "", asked: str = ""):
+        fsite = fsite if fsite in ADAPTERS else ""
+        items = store().list_products(q=q.strip(), site=fsite)
         done = queue.analysed_products()
         for it in items:
             it["analysed"] = done.get((it["site"], it["product_id"]), {})
@@ -379,7 +382,7 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         conf = ai.ai_config(ops.load_config(config))
         recheck = rerun_info(ctx, conf.model) if ctx else {}
         asked = [k for k in asked.split(",") if k in ("image", "review")]
-        return render(request, "analysis.html", "analysis", items=items, q=q, sel=ctx, prompts=prompts(),
+        return render(request, "analysis.html", "analysis", items=items, q=q, fsite=fsite, sel=ctx, prompts=prompts(),
                       ai_conf=conf, jobs=decorate(queue.recent(20, ("analyze",))), recheck=recheck, asked=asked)
 
     def rerun_info(ctx: dict, model: str) -> dict:
@@ -470,57 +473,98 @@ def create_app(db: str = "data/beautyscope.db", config: str = "beautyscope.json"
         cached.write_bytes(body)
         return body
 
-    @app.get("/report/{site}/{pid}/pptx")
-    def report_pptx(request: Request, site: str, pid: str):
-        """신제품 커미티 양식(스킨케어5 Lab 사용자는 5랩 스터디 양식)에 분석 결과를 채운 PPT 초안. AI 를 다시 부르지 않는다.
-        관리자는 form 쿼리로 양식을 직접 고를 수 있다."""
-        _check_site(site); _check_pid(pid)
-        p = store().get_product(site, pid)
-        if not p:
-            raise HTTPException(404, "저장된 상품이 없어요.")
-        img = queue.latest_analysis(site, pid, "image") or {}
-        rev = queue.latest_analysis(site, pid, "review") or {}
+    def export_failed(request: Request, title: str, e: Exception, back: str, what: str) -> HTMLResponse:
+        """내려받기를 누른 사람에게 맨 500 대신 이유와 돌아갈 곳을 보여 준다."""
+        known = isinstance(e, slides.SlideError)
+        if not known:
+            log.error("%s 실패 (%s)", title, what, exc_info=e)
+        msg = str(e) if known else f"초안을 만들다 문제가 생겼어요({type(e).__name__}). 관리자에게 알려 주세요."
+        resp = render(request, "message.html", "analysis", title=title, message=msg, back=back)
+        resp.status_code = 409 if known else 500
+        return resp
+
+    def build_deck(request: Request, products: list[dict], form: str = "") -> tuple[bytes, str]:
+        """저장된 분석 결과로 (PPTX, 양식 이름)을 만든다. AI 를 다시 부르지 않는다.
+        스킨케어5 Lab 사용자는 5랩 스터디 양식, 그 밖은 신제품 커미티 양식이다.
+        관리자만 form=committee|lab5 로 소속과 다른 양식을 고른다(2026-12-20 사용자 요청)."""
         conf = (ops.load_config(config) or {}).get("slides") or {}
         lab5_conf = conf.get("lab5") or {}
         user_name, user_team = who_profile(request)
         use_lab5 = slides.is_lab5_team(user_team, lab5_conf.get("teams"))
-        # 관리자는 ?form=committee|lab5 로 소속과 다른 양식도 받는다(2026-12-20 사용자 요청). 그 밖의 사람은 소속대로만.
-        form = (request.query_params.get("form") or "").strip().lower()
         if is_admin(request) and form in ("committee", "lab5"):
             use_lab5 = form == "lab5"
-        try:
-            if use_lab5:
-                data = slides.build_lab5_pptx(
-                    lab5_conf.get("template") or slides.LAB5_DEFAULT_TEMPLATE, p,
-                    img.get("result") or "", rev.get("result") or "",
-                    int(lab5_conf.get("slide") or slides.LAB5_DEFAULT_SLIDE),
-                    lab5_conf.get("shapes"),
-                    photo=_main_photo(site, pid, p),
-                    author_name=user_name,
-                    team_label=lab5_conf.get("team_label") or slides.LAB5_TEAM_LABEL,
-                )
-            else:
-                data = slides.build_pptx(
-                    conf.get("template") or slides.DEFAULT_TEMPLATE, p,
-                    img.get("result") or "", rev.get("result") or "",
-                    int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
-                    photo=_main_photo(site, pid, p), split=conf.get("split", slides.SPLIT),
-                )
-        except Exception as e:  # noqa: BLE001 - 링크를 눌러 온 사람에게 맨 500 대신 이유와 돌아갈 곳을 보여 준다
-            known = isinstance(e, slides.SlideError)
-            if not known:
-                log.exception("PPTX 초안을 만들지 못했어요 (%s/%s)", site, pid)
-            msg = str(e) if known else f"초안을 만들다 문제가 생겼어요({type(e).__name__}). 관리자에게 알려 주세요."
-            resp = render(request, "message.html", "analysis", title="PPTX 내보내기", message=msg,
-                          back=f"/analysis?sel={site}:{quote(pid)}")
-            resp.status_code = 409 if known else 500
-            return resp
-        prefix = "lab5" if use_lab5 else "committee"
-        name = f"{prefix}_{site}_{pid}_{time.strftime('%y%m%d')}.pptx"
-        return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        items, lacking = [], []
+        for p in products:
+            site, pid = p["site"], p["product_id"]
+            img = queue.latest_analysis(site, pid, "image") or {}
+            rev = queue.latest_analysis(site, pid, "review") or {}
+            if not img.get("result"):
+                lacking.append(p.get("name") or pid)
+            items.append({"product": p, "image_md": img.get("result") or "", "review_md": rev.get("result") or ""})
+        if lacking and len(products) > 1:
+            raise slides.SlideError("이미지 AI 분석이 없는 상품이 있어요. 분석을 먼저 하거나 선택에서 빼 주세요: " + ", ".join(lacking))
+        if not lacking:
+            for it in items:
+                it["photo"] = _main_photo(it["product"]["site"], it["product"]["product_id"], it["product"])
+        if use_lab5:
+            return slides.build_lab5_deck(
+                lab5_conf.get("template") or slides.LAB5_DEFAULT_TEMPLATE, items,
+                int(lab5_conf.get("slide") or slides.LAB5_DEFAULT_SLIDE), lab5_conf.get("shapes"),
+                author_name=user_name, team_label=lab5_conf.get("team_label") or slides.LAB5_TEAM_LABEL), "lab5"
+        return slides.build_deck(
+            conf.get("template") or slides.DEFAULT_TEMPLATE, items,
+            int(conf.get("slide") or slides.DEFAULT_SLIDE), conf.get("shapes"),
+            split=conf.get("split", slides.SPLIT)), "committee"
+
+    def attachment(data: bytes, media_type: str, name: str) -> Response:
+        return Response(data, media_type=media_type,
                         headers={"Content-Disposition": f"attachment; filename=\"{name}\""})
 
+    @app.get("/report/{site}/{pid}/pptx")
+    def report_pptx(request: Request, site: str, pid: str, form: str = ""):
+        """상품 한 개의 PPT 초안."""
+        _check_site(site); _check_pid(pid)
+        p = store().get_product(site, pid)
+        if not p:
+            raise HTTPException(404, "저장된 상품이 없어요.")
+        try:
+            data, prefix = build_deck(request, [p], form.strip().lower())
+        except Exception as e:  # noqa: BLE001 - 이유를 화면으로 보여 준다
+            return export_failed(request, "PPTX 내보내기", e, f"/analysis?sel={site}:{quote(pid)}", f"{site}/{pid}")
+        return attachment(data, PPTX_TYPE, f"{prefix}_{site}_{pid}_{time.strftime('%y%m%d')}.pptx")
+
+    @app.post("/analysis/export")
+    def analysis_export(request: Request, pick: list[str] = Form([]), what: str = Form("pptx"), form: str = Form("")):
+        """고른 상품들의 저장된 분석 결과를 한 번에 내려받는다. what: pptx(한 파일에 이어 담음) | zip(상품별 보고서 .md)."""
+        title = "선택한 상품 내려받기"
+        s = store()
+        try:
+            picks = list(dict.fromkeys(pick))
+            if len(picks) > MAX_BULK:
+                raise slides.SlideError(f"한 번에 {MAX_BULK}개까지 받을 수 있어요 (지금 {len(picks)}개).")
+            products = [p for p in (s.get_product(*x.split(":", 1)) for x in picks if ":" in x) if p]
+            if not products:
+                raise slides.SlideError("왼쪽 목록에서 상품을 먼저 골라 주세요.")
+            stamp = f"{len(products)}items_{time.strftime('%y%m%d')}"
+            if what == "zip":
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    for i, p in enumerate(products, 1):
+                        z.writestr(f"{i:02d}_{_file_label(p)}.md", report_md(p["site"], p["product_id"]))
+                return attachment(buf.getvalue(), "application/zip", f"reports_{stamp}.zip")
+            data, prefix = build_deck(request, products, form.strip().lower())
+        except Exception as e:  # noqa: BLE001 - 이유를 화면으로 보여 준다
+            return export_failed(request, title, e, "/analysis", f"{len(pick)}개")
+        return attachment(data, PPTX_TYPE, f"{prefix}_{stamp}.pptx")
+
     return app
+
+
+def _file_label(p: dict) -> str:
+    """zip 안 파일 이름: 상품 이름(파일 이름에 못 쓰는 글자 제거) + 사이트 + 상품번호."""
+    name = re.sub(r"[^\w\-]+", "_", p.get("name") or "").strip("_")[:50]
+    pid = re.sub(r"[^\w\-]+", "_", p["product_id"])
+    return "_".join(x for x in (name, p["site"], pid) if x)
 
 
 def _same_prompt(a: str, b: str) -> bool:

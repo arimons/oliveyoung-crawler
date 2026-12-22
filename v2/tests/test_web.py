@@ -388,6 +388,55 @@ class WebPages(unittest.TestCase):
             other_admin = self.c.get(path, headers={"X-SM-Team": quote("스킨케어2 Lab"), "X-SM-Admin": "1"}).text
             self.assertNotIn("커미티 양식 PPTX", other_admin, path)
 
+    def test_bulk_export(self):
+        import io, zipfile
+        from pptx import Presentation
+        from tests.test_slides import IMAGE_MD, make_template
+        tpl = self.tmp / "committee.pptx"
+        make_template(tpl)
+        self.cfg.write_text(json.dumps({"slides": {"template": str(tpl)}}), encoding="utf-8")
+        Store(self.db).upsert_product(Product(site="daisomall", product_id="D1", url="https://x/d", name="다이소 크림/50ml"))
+        q = JobQueue(self.db)
+        q.add_analysis("oliveyoung", "A0001", "image", "m", "p", IMAGE_MD, {})
+        q.add_analysis("daisomall", "D1", "review", "m", "p", "## 요약\n순해요", {})
+        both = ["oliveyoung:A0001", "daisomall:D1"]
+
+        # 보고서 zip: 상품마다 파일 하나, 이름에 상품 이름
+        r = self.c.post("/analysis/export", data={"what": "zip", "pick": both})
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        self.assertEqual(z.namelist(), ["01_테스트_선크림_oliveyoung_A0001.md", "02_다이소_크림_50ml_daisomall_D1.md"])
+        self.assertIn("순해요", z.read(z.namelist()[1]).decode("utf-8"))
+
+        # 이미지 분석이 없는 상품이 끼면 조용히 빼지 않고 이름을 알린다
+        r = self.c.post("/analysis/export", data={"what": "pptx", "pick": both})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("다이소 크림/50ml", r.text)
+        self.assertNotIn("테스트 선크림", r.text)
+
+        # 모두 분석했으면 한 파일에 고른 순서대로
+        q.add_analysis("daisomall", "D1", "image", "m", "p", "## 1. 슬라이드 제목\n다이소 제목", {})
+        def titles(data):
+            prs = Presentation(io.BytesIO(data))
+            return [s.notes_slide.notes_text_frame.text for s in prs.slides]
+        one = titles(self.c.get("/report/oliveyoung/A0001/pptx").content)
+        r = self.c.post("/analysis/export", data={"what": "pptx", "pick": both})
+        self.assertRegex(r.headers["content-disposition"], r'filename="committee_2items_\d{6}\.pptx"')
+        notes = titles(r.content)
+        self.assertEqual(notes[:-1], one)
+        self.assertIn("다이소 제목", notes[-1])
+
+        self.assertEqual(self.c.post("/analysis/export", data={"what": "zip"}).status_code, 409)
+        self.assertEqual(self.c.post("/analysis/export", data={"what": "zip", "pick": ["x", "no:1"]}).status_code, 409)
+
+    def test_analysis_list_filter_and_pick(self):
+        JobQueue(self.db).add_analysis("oliveyoung", "A0001", "review", "m", "p", "결과", {})
+        html = self.c.get("/analysis").text
+        self.assertRegex(html, r'value="oliveyoung:A0001"[^>]*고르기">')
+        self.assertRegex(html, r'value="sephora:P99"[^>]* disabled')          # 분석 전에는 고를 수 없다
+        html = self.c.get("/analysis?fsite=sephora").text
+        self.assertIn('value="sephora:P99"', html)
+        self.assertNotIn('value="oliveyoung:A0001"', html)
+
     def test_unchanged_default_prompt_is_not_frozen(self):
         # 입력칸에 미리 채운 기본 지시문을 그대로 내면(브라우저는 CRLF) 작업에 싣지 않는다
         crlf = ai.DEFAULT_REVIEW_PROMPT.replace("\n", "\r\n")
