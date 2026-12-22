@@ -44,19 +44,6 @@
 5. reviews 다시 : 새로 저장 0개
 6. export "<주소>" : 상품 JSON 과 전성분 CSV
 
-## 얼타·세포라 균형 리뷰 수집 누락 고침 확인 (2026-12-22 추가, 아직 실제 사이트에서 안 돌려 봄)
-
-고친 것: 균형 수집(도움순 40 · 낮은 별점순 40 · 최신순 20)에서 한 정렬이 쿼터로 잘라 버린 리뷰까지 '이미 받음'으로 표시해서, 다음 정렬에서도 건너뛰던 버그. 이제 실제로 담은 리뷰만 표시한다. 얼타는 한 쪽이 25개라 쿼터와 안 맞는 쪽마다 리뷰가 빠졌고, 세포라는 2쪽부터 넘칠 때 빠졌다. 다이소몰 어댑터와 같은 방식. 이 세션은 두 사이트 접속이 막혀 가짜 응답 테스트만 했다.
-
-확인 명령 (맥 또는 apsim-01, 새 DB, 명령 사이 30초)
-```
-python -m beautyscope --site ulta --no-browser --db data/verify-balanced.db reviews "https://www.ulta.com/p/pdrn-pink-peptide-serum-pimprod2053536?sku=2645357" --max 60
-python -m beautyscope --site sephora --no-browser --db data/verify-balanced.db reviews "https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935" --max 60
-```
-보는 것
-- 마지막 줄 "가져온 리뷰 60개, 새로 저장 60개 · 멈춘 이유: 도움순 24 · 낮은 별점순 24 · 최신순 12" (리뷰가 60개보다 많은 상품이면 세 숫자가 이대로 차야 함. 예전 코드는 낮은 별점순·최신순 숫자가 모자랄 수 있었음)
-- 다시 실행하면 이미 받은 리뷰를 빼고 새로 채움(새로 저장 수가 0 이상, 겹쳐 저장되는 것은 없음)
-
 ## 진행 기록
 
 2026-12-12 맥(가정 네트워크)에서 probe --compare 결과
@@ -227,3 +214,16 @@ python -m beautyscope --site sephora --no-browser --db data/verify-balanced.db r
 - 리뷰 정렬: PowerReviews sort MostHelpful·LowestRating·Newest 실제 확인(낮은 별점순 첫 10개 모두 1점). 균형 수집 지원 (c3f19de)
 - 사고: DB 화면 '다시 수집'은 상품번호만 넘기는데 얼타는 이름 없는 주소(/p/pimprod…)에 'We can't load this page' 를 200 으로 줘서 이름이 덮어써짐 → 저장된 원래 주소로 읽고, 오류 문구+가격 없음이면 실패로 끝내고, 빈 껍데기가 정보 있는 상품을 덮어쓰지 못하게 막음 (959b3f1, 19b4ac7)
 - 분석: 이미지(사진 4장)·리뷰(99개 중 약 79개 사용) 정상. 이미지 결과 절 제목이 ### 로 나와 PPT 칸이 비던 것을 고침 (e876e29). PPTX 모든 칸·대표 사진 확인
+
+## 얼타·세포라 균형 리뷰 수집 누락 고침 확인 (2026-12-22 추가, 아직 실제 사이트에서 안 돌려 봄)
+
+고친 것: 균형 수집(도움순 40 · 낮은 별점순 40 · 최신순 20)에서 한 정렬이 쿼터로 잘라 버린 리뷰까지 '이미 받음'으로 표시해서, 다음 정렬에서도 건너뛰던 버그. 이제 실제로 담은 리뷰만 표시한다. 얼타는 한 쪽이 25개라 쿼터와 안 맞는 쪽마다 리뷰가 빠졌고, 세포라는 2쪽부터 넘칠 때 빠졌다. 다이소몰 어댑터와 같은 방식. 이 세션은 두 사이트 접속이 막혀 가짜 응답 테스트만 했다.
+
+확인 명령 (맥 또는 apsim-01, 새 DB, 명령 사이 30초)
+```
+python -m beautyscope --site ulta --no-browser --db data/verify-balanced.db reviews "https://www.ulta.com/p/pdrn-pink-peptide-serum-pimprod2053536?sku=2645357" --max 60
+python -m beautyscope --site sephora --no-browser --db data/verify-balanced.db reviews "https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935" --max 60
+```
+보는 것
+- 마지막 줄 "가져온 리뷰 60개, 새로 저장 60개 · 멈춘 이유: 도움순 24 · 낮은 별점순 24 · 최신순 12" (리뷰가 60개보다 많은 상품이면 세 숫자가 이대로 차야 함. 예전 코드는 낮은 별점순·최신순 숫자가 모자랄 수 있었음)
+- 다시 실행하면 이미 받은 리뷰를 빼고 새로 채움(새로 저장 수가 0 이상, 겹쳐 저장되는 것은 없음)
