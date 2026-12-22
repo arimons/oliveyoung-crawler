@@ -41,7 +41,7 @@ class UrlRoutingTest(unittest.TestCase):
         self.assertEqual(site_for_url("https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=A000000184228"), "oliveyoung")
         self.assertIsNone(site_for_url("A000000184228"))
         self.assertIsNone(site_for_url("https://evil-sephora.com.example.net/x"))
-        self.assertEqual(set(ADAPTERS), {"oliveyoung", "sephora", "ulta", "amazon"})
+        self.assertEqual(set(ADAPTERS), {"oliveyoung", "sephora", "ulta", "amazon", "daisomall"})
 
     def test_parse_ids(self):
         self.assertEqual(bare(Sephora).parse_id("https://www.sephora.com/product/stem-clinical-recovery-serum-P521628?skuId=2966935"), "P521628")

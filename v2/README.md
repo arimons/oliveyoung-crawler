@@ -147,6 +147,32 @@ python -m beautyscope --no-browser export "$URL"
 - 이름을 못 읽으면 받은 응답을 `data/debug/` 에 저장해요. 그 파일로 읽는 규칙을 고칩니다.
 - 아마존 'Robot Check' 화면도 다른 확인 화면처럼 풀지 않고 멈춰요.
 
+## 다이소몰 (2026-12-22 추가)
+
+다이소몰은 화면이 쓰는 JSON 주소에서 바로 받아요. 브라우저·로그인·쿠키가 필요 없고, 클라우드에서도 막히지 않았어요(2026-12-22 확인).
+
+```bash
+URL="https://www.daisomall.co.kr/pd/pdr/SCR_PDR_0001?pdNo=1088116"
+python -m beautyscope --no-browser --site daisomall search 선크림 --limit 20
+python -m beautyscope --no-browser product "$URL"                     # 요청 3번: 기본 정보 · 상세 설명 · 상품정보 고시
+python -m beautyscope --no-browser images "$URL" --max-height 4000    # 상세 이미지 조각을 이어 붙임 + 상품 사진(gallery/)
+python -m beautyscope --no-browser reviews "$URL" --max 250
+python -m beautyscope --no-browser export "$URL"
+```
+
+| 받는 것 | 어디서 | 메모 |
+|---|---|---|
+| 검색 | `/ssn/search/SearchGoods` (GET) | 이름·가격·브랜드·평점·리뷰 수·분류. 한 번에 60개 |
+| 기본 정보 | `/api/pd/pdr/pdDtl/selPdDtlInfo` (POST) | 브랜드(영문)·바코드·분류 순위·상품 사진·영상 주소 |
+| 상세 이미지 | `/api/pd/pdr/pdDtl/selPdDtlDesc` (POST) | 새 상품은 잘린 조각 여러 장(`cms`), 예전 상품은 긴 이미지 한두 장(`html`). 화면용 줄임 꼬리(`/dims/…`)는 떼고 원본을 받아요 |
+| 이미지 글자 | 같은 응답의 `vsipPdDtl` | 다이소몰이 상세 이미지를 글자로 읽어 둔 것(OCR). `extra.description_text` 에 저장. 오타나 빠진 줄이 있을 수 있어요 |
+| 전성분 | 고시 표 → 없으면 위 이미지 글자 | 화장품 고시 표는 대부분 '상세페이지 참조'라, 이미지 글자의 '전성분' 칸을 읽어요. 어디서 왔는지는 `extra.ingredients_source`. 틴트처럼 색상별 전성분이 한 페이지에 같이 있으면 상품 이름의 색상 것을 고르고, 전부는 `extra.ingredients_by_variant` |
+| 리뷰 | `/api/pd/pds/revw/selRevwList` (POST) | 로그인 없이 끝까지 넘어가요. 정렬: 추천순(도움순 자리) · 별점 낮은순 · 최신순. 피부타입·보습력·자극도 같은 응답은 `skin_info` |
+
+- 전성분이 이미지 글자에도 없으면 `extra.ingredients_missing` 에 그렇게 적어요. 이때는 상세 이미지 AI 분석으로 채울 수 있어요.
+- 별점만 남긴 리뷰(글 없음)는 리뷰 수에는 들어가지만 저장하지 않아요. 몇 개 뺐는지 실행 끝에 알려 줘요.
+- 색상이 다른 틴트는 옵션이 아니라 상품번호가 따로예요.
+
 ## 3단계: 분석용으로 꺼내기
 
 ```bash
