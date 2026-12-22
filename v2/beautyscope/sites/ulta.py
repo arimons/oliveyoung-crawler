@@ -289,9 +289,9 @@ class Ulta(SiteAdapter):
                 keep, reached = keep_newer(batch, since, known_ids)
             else:
                 keep, reached = [rv for rv in batch if rv.review_id not in known], False
-            keep = [rv for rv in keep if rv.review_id not in seen]
-            seen.update(rv.review_id for rv in keep)
-            out += keep[:quota - len(out)]
+            keep = [rv for rv in keep if rv.review_id not in seen][:quota - len(out)]
+            seen.update(rv.review_id for rv in keep)   # 실제로 담은 것만 '받음'으로 (못 담은 것은 다음 정렬에서 받게)
+            out += keep
             if reached or len(batch) < size:
                 break
             if chronological and since and batch and batch[-1].date and batch[-1].date < since:

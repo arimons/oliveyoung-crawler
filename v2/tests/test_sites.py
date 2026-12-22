@@ -453,6 +453,76 @@ class SephoraBalancedReviewsTest(unittest.TestCase):
         got = s.reviews("P521628", max_reviews=10, sort="latest", known_ids={"3"})
         self.assertEqual([r.review_id for r in got], ["1", "2"])
 
+    def test_balanced_review_cut_by_quota_is_kept_for_next_sort(self):
+        """2026-12-22 버그: 정렬 하나가 쿼터를 넘겨 잘라 버린 리뷰를 '이미 받음'으로 표시해, 다음 정렬에서도 빠졌다."""
+        # 도움순 쿼터 4, 한 쪽 4개. 1쪽의 9번은 이미 저장된 리뷰라 3개만 담기고, 2쪽 4개 중 1개만 더 담긴다.
+        useful = [self.rv(i, 5, "2026-11-01") for i in (1, 2, 3, 9)] + [self.rv(i, 2, "2026-11-01") for i in (4, 50, 51, 52)]
+        low = [self.rv(i, 2, "2026-11-01") for i in (50, 51, 52, 53, 54, 55)]
+        latest = [self.rv(i, 4, "2026-12-01") for i in range(30, 36)]
+        s, _ = self.make({"Helpfulness:desc": useful, "Rating:asc": low, "SubmissionTime:desc": latest})
+        got = s.reviews("P521628", max_reviews=10, sort="balanced", known_ids={"9"})
+        ids = [r.review_id for r in got]
+        self.assertEqual(ids[:4], ["1", "2", "3", "4"])                        # 도움순 4 (2쪽에서 4만 담고 50·51·52는 못 담음)
+        self.assertEqual(ids[4:8], ["50", "51", "52", "53"])                  # 못 담은 50·51·52가 낮은 별점순에서 들어옴
+        self.assertIn("낮은 별점순 4", s.last_review_stop)
+        self.assertEqual(len(ids), len(set(ids)))
+
+
+class UltaBalancedReviewsTest(unittest.TestCase):
+    """얼타(PowerReviews)도 도움순·낮은 별점순·최신순을 나눠 받는다. 한 쪽이 25개라 쿼터보다 큰 쪽이 흔하다."""
+
+    def make(self, by_sort, page_size=5):
+        ulta = bare(Ulta)
+        ulta.config = {"review_api": {"page_size": page_size}}
+        ulta._review_keys = lambda pid, product_id: ("key", "123")
+        calls = []
+
+        class Resp:
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+
+        class Http:
+            def get(self, url, params=None, **kw):
+                start, size = int(params["paging.from"]), int(params["paging.size"])
+                calls.append((params["sort"], start, size))
+                rows = by_sort.get(params["sort"], [])[start:start + size]
+                return Resp({"results": [{"reviews": rows}]})
+
+        ulta.http = Http()
+        return ulta, calls
+
+    @staticmethod
+    def rv(i, rating, date="2026-11-01"):
+        return {"review_id": i, "details": {"comments": f"text {i}", "created_date": f"{date}T00:00:00Z"},
+                "metrics": {"rating": rating}}
+
+    def test_balanced_review_cut_by_quota_is_kept_for_next_sort(self):
+        """2026-12-22 버그: 도움순이 쿼터(4)로 잘라 낸 5번째 리뷰를 '이미 받음'으로 표시해 낮은 별점순에서도 빠졌다."""
+        useful = [self.rv(i, 2) for i in (1, 2, 3, 4, 5)]                    # 한 쪽 5개, 쿼터 4 → 5번은 못 담음
+        low = [self.rv(i, 2) for i in (5, 6, 7, 8, 9)]                        # 5번이 낮은 별점순 맨 앞
+        latest = [self.rv(i, 4, "2026-12-01") for i in range(30, 35)]
+        u, calls = self.make({"MostHelpful": useful, "LowestRating": low, "Newest": latest})
+        got = u.reviews("pimprod2015716", max_reviews=10, sort="balanced")
+        ids = [r.review_id for r in got]
+        self.assertEqual(ids[:4], ["1", "2", "3", "4"])
+        self.assertEqual(ids[4:8], ["5", "6", "7", "8"])                      # 5번이 빠지지 않고 들어옴
+        self.assertEqual(ids[8:], ["30", "31"])
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(u.last_review_stop, "도움순 4 · 낮은 별점순 4 · 최신순 2")
+
+    def test_balanced_skips_reviews_already_taken(self):
+        useful = [self.rv(i, 5) for i in (1, 2, 3, 4)]
+        low = [self.rv(i, 1) for i in (2, 3, 20, 21, 22, 23)]                # 2·3번은 도움순에서 이미 담음
+        u, _ = self.make({"MostHelpful": useful, "LowestRating": low, "Newest": []})
+        got = u.reviews("pimprod2015716", max_reviews=10, sort="balanced")
+        self.assertEqual([r.review_id for r in got], ["1", "2", "3", "4", "20", "21", "22", "23"])
+
+    def test_latest_stops_at_known_review(self):
+        latest = [self.rv(i, 4, "2026-12-01") for i in range(1, 6)]
+        u, _ = self.make({"Newest": latest})
+        got = u.reviews("pimprod2015716", max_reviews=10, sort="latest", known_ids={"3"})
+        self.assertEqual([r.review_id for r in got], ["1", "2"])
+
 
 class SephoraCarouselTest(unittest.TestCase):
     """예전 수집기의 캐러셀 사진(main, av-01 …)과 영상 주소를 HTTP 로 받은 페이지에서 모은다."""
