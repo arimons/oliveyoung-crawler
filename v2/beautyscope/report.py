@@ -10,7 +10,7 @@ import re
 
 from .analyze import split_ingredients
 
-SITE_NAMES = {"oliveyoung": "올리브영", "sephora": "Sephora", "ulta": "Ulta Beauty", "amazon": "Amazon"}
+SITE_NAMES = {"oliveyoung": "올리브영", "sephora": "Sephora", "ulta": "Ulta Beauty", "amazon": "Amazon", "daisomall": "다이소몰"}
 
 
 def _price(p: dict) -> str:

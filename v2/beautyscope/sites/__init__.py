@@ -8,6 +8,7 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from .amazon import Amazon
+from .daisomall import DaisoMall
 from .oliveyoung import OliveYoung
 from .sephora import Sephora
 from .ulta import Ulta
@@ -17,6 +18,7 @@ ADAPTERS = {
     Sephora.site: Sephora,
     Ulta.site: Ulta,
     Amazon.site: Amazon,
+    DaisoMall.site: DaisoMall,
 }
 
 

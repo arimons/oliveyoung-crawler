@@ -51,7 +51,7 @@ def cmd_probe(args) -> int:
     if args.product and site_for_url(args.product):     # --product 에 상품 주소를 주면 그 사이트로
         args.site = site_for_url(args.product)
     if args.keyword is None:
-        args.keyword = "선크림" if args.site == "oliveyoung" else "iope serum"
+        args.keyword = "선크림" if args.site in ("oliveyoung", "daisomall") else "iope serum"
     report = {"site": args.site, "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "modes": {}}
     modes = [("chrome", "chrome")]
     if args.compare:
